@@ -1,0 +1,10 @@
+fastapi==0.142.2
+uvicorn==0.54.0
+langchain-classic==1.0.8
+langchain-community==0.4.2
+langchain-core==1.6.9
+langchain-google-genai==4.4.1
+faiss-cpu==1.15.1
+ddgs==9.16.0
+python-dotenv==1.2.4
+sqlalchemy==2.1.4

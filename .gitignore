@@ -33,3 +33,15 @@ dist/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Project-specific
+.env
+*.sqlite3
+.ipynb_checkpoints/
+backup_main.py
+lanchain.ipynb
+results*.csv
+node_modules/
+dist/
+__pycache__/
+.venv/
