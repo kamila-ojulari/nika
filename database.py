@@ -1,12 +1,22 @@
 
 
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import DateTime, Integer, String, Text, create_engine, delete, func, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-DATABASE_PATH = Path(__file__).resolve().parent / "lasu_chat_history.sqlite3"
+PROJECT_ROOT = Path(__file__).resolve().parent
+configured_database_path = Path(
+    os.getenv("DATABASE_PATH", str(PROJECT_ROOT / "lasu_chat_history.sqlite3"))
+).expanduser()
+DATABASE_PATH = (
+    configured_database_path
+    if configured_database_path.is_absolute()
+    else PROJECT_ROOT / configured_database_path
+).resolve()
+DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
 MAX_CONVERSATIONS = 500
 
 engine = create_engine(

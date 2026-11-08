@@ -26,6 +26,7 @@ import uvicorn
 from ddgs import DDGS
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from langchain_classic.agents import AgentExecutor, create_tool_calling_agent
 from langchain_community.vectorstores import FAISS
 from langchain_core.messages import AIMessage, HumanMessage
@@ -282,6 +283,21 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="LASU Assistant API", lifespan=lifespan)
 
+frontend_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("FRONTEND_ORIGIN", "").split(",")
+    if origin.strip()
+]
+if any("*" in origin for origin in frontend_origins):
+    raise RuntimeError("FRONTEND_ORIGIN must list explicit origins; wildcard is not allowed.")
+allowed_origins = list(dict.fromkeys(frontend_origins + ["http://localhost:5173"]))
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
 
 class ChatRequest(BaseModel):
     """Request body for the chat endpoint."""
@@ -354,7 +370,8 @@ def chat(request: ChatRequest) -> ChatResponse:
         try:
             answer = ask(request.message, request.conversation_id, today)
         except Exception as error:
-            logger.exception("LASU agent request failed")
+            # Error messages can contain user input or credentials; log only the type.
+            logger.error("LASU agent request failed (%s).", type(error).__name__)
             error_text = str(error).upper()
             status_code = (
                 500
@@ -374,4 +391,8 @@ def chat(request: ChatRequest) -> ChatResponse:
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    uvicorn.run(
+        app,
+        host=os.getenv("HOST", "127.0.0.1"),
+        port=int(os.getenv("PORT", "8000")),
+    )
