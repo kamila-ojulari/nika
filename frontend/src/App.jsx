@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 
+const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
+
 const suggestedQuestions = [
   'Registration and clearance',
   'School fees',
@@ -28,6 +30,10 @@ function App() {
     conversationEndRef.current?.scrollIntoView({ block: 'end' })
   }, [messages, isSending])
 
+  useEffect(() => {
+    fetch(`${API_URL}/health`).catch(() => {})
+  }, [])
+
   async function sendMessage(text) {
     const message = text.trim()
     if (!message || isSending) return
@@ -40,7 +46,7 @@ function App() {
     setIsSending(true)
 
     try {
-      const response = await fetch('/chat', {
+      const response = await fetch(`${API_URL}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message, conversation_id: conversationId }),
