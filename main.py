@@ -104,7 +104,50 @@ def format_timing_values(values):
     return "[" + ", ".join(f"{duration:.3f}s" for duration in values) + "]"
 
 
+def safe_safety_metadata(response_metadata):
+    """Return only finish/block and safety-rating fields suitable for logs."""
+    if not isinstance(response_metadata, dict):
+        response_metadata = {}
+    safety_info = {}
+    prompt_feedback = response_metadata.get("prompt_feedback")
+
+    def safe_ratings(ratings):
+        if not isinstance(ratings, list):
+            return []
+        allowed_fields = ("category", "probability", "blocked")
+        return [
+            {field: rating[field] for field in allowed_fields if field in rating}
+            for rating in ratings
+            if isinstance(rating, dict)
+        ]
+
+    if isinstance(prompt_feedback, dict):
+        if "block_reason" in prompt_feedback:
+            safety_info["prompt_block_reason"] = prompt_feedback["block_reason"]
+        prompt_ratings = safe_ratings(prompt_feedback.get("safety_ratings"))
+        if prompt_ratings:
+            safety_info["prompt_safety_ratings"] = prompt_ratings
+
+    for key in ("block_reason", "blockReason"):
+        if key in response_metadata:
+            safety_info["block_reason"] = response_metadata[key]
+            break
+
+    response_ratings = safe_ratings(
+        response_metadata.get("safety_ratings", response_metadata.get("safetyRatings"))
+    )
+    if response_ratings:
+        safety_info["safety_ratings"] = response_ratings
+
+    finish_reason = response_metadata.get(
+        "finish_reason", response_metadata.get("finishReason", "unknown")
+    )
+    return str(finish_reason), safety_info
+
+
 def clean_text(output):
+    if output is None:
+        return ""
     if isinstance(output, str):
         return output
     if isinstance(output, list):
@@ -339,6 +382,20 @@ class ChatResponse(BaseModel):
     reply: str
 
 
+class EmptyAssistantResponseError(RuntimeError):
+    """Raised when both model responses contain no usable text."""
+
+
+def log_empty_model_response(response):
+    response_metadata = getattr(response, "response_metadata", None) or {}
+    finish_reason, safety_info = safe_safety_metadata(response_metadata)
+    logger.warning(
+        "Model returned an empty answer (finish_reason=%s, safety_info=%s).",
+        finish_reason,
+        safety_info or "none",
+    )
+
+
 @app.get("/health")
 async def health_check() -> dict[str, str]:
     """Report that the API process is responding."""
@@ -353,12 +410,15 @@ async def welcome() -> dict[str, str]:
 
 def ask(question, user_id, today):
     stored_history = load_recent_history(user_id, limit=MAX_HISTORY_MESSAGES)
-    history = [
-        HumanMessage(content=content)
-        if role == "human"
-        else AIMessage(content=content)
-        for role, content in stored_history
-    ]
+    history = []
+    for role, content in stored_history:
+        if role == "ai" and not (content or "").strip():
+            continue
+        history.append(
+            HumanMessage(content=content)
+            if role == "human"
+            else AIMessage(content=content)
+        )
 
     retrieval_started_at = time.perf_counter()
     try:
@@ -383,11 +443,19 @@ def ask(question, user_id, today):
         news_text=news_text,
         input=question,
     )
-    response = app.state.llm.invoke(
-        prompt_messages,
-        config={"callbacks": [ModelCallTimingHandler()]},
-    )
-    answer = clean_text(response.content)
+    answer = ""
+    for _ in range(2):
+        response = app.state.llm.invoke(
+            prompt_messages,
+            config={"callbacks": [ModelCallTimingHandler()]},
+        )
+        answer = clean_text(response.content)
+        if answer.strip():
+            break
+        log_empty_model_response(response)
+
+    if not answer.strip():
+        raise EmptyAssistantResponseError("The model returned an empty answer twice.")
 
     save_successful_turn(user_id, question, answer)
     return answer
