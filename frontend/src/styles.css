@@ -451,9 +451,43 @@ button {
 }
 
 @media (max-width: 640px) {
+  .app-shell {
+    height: 100dvh;
+  }
+
   .top-bar {
-    min-height: 58px;
+    display: grid;
+    height: 56px;
+    min-height: 56px;
+    flex: 0 0 56px;
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    column-gap: 9px;
     padding: 0 15px;
+  }
+
+  .kamila-avatar {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .top-bar-actions {
+    display: contents;
+  }
+
+  .brand-lockup {
+    grid-column: 2;
+    grid-row: 1;
+    max-width: none;
+    text-align: left;
+  }
+
+  .new-chat-button {
+    min-height: 34px;
+    grid-column: 3;
+    grid-row: 1;
+    gap: 5px;
+    padding: 0 10px;
+    font-size: 14px;
   }
 
   .app-name {
@@ -467,16 +501,8 @@ button {
     font-size: 16px;
   }
 
-  .top-bar-actions {
-    gap: 10px;
-  }
-
-  .brand-lockup {
-    max-width: 150px;
-  }
-
   .app-subtitle {
-    font-size: 10px;
+    display: none;
   }
 
   .chat-layout {
@@ -497,11 +523,13 @@ button {
 
   .composer-area {
     padding-top: 10px;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom));
   }
 
   .suggestions {
     justify-content: flex-start;
     overflow-x: auto;
+    margin: 0 auto 12px;
     margin-right: -14px;
     padding: 0 14px 3px 0;
     scrollbar-width: none;
@@ -535,8 +563,11 @@ button {
   }
 
   .composer-note {
-    padding: 0 4px;
-    font-size: 10px;
+    max-width: 420px;
+    padding: 0 6px;
+    color: #a0a8af;
+    font-size: 11px;
+    line-height: 1.2;
   }
 }
 
@@ -549,17 +580,6 @@ button {
     font-size: 14px;
   }
 
-  .top-bar-actions {
-    gap: 7px;
-  }
-
-  .new-chat-button {
-    min-height: 33px;
-    gap: 4px;
-    padding: 0 8px;
-    font-size: 11px;
-  }
-
   .kamila-avatar {
     width: 32px;
     height: 32px;
@@ -567,11 +587,4 @@ button {
     font-size: 15px;
   }
 
-  .brand-lockup {
-    max-width: 128px;
-  }
-
-  .app-subtitle {
-    font-size: 9px;
-  }
 }
