@@ -3,6 +3,8 @@ import ReactMarkdown from 'react-markdown'
 
 const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
 const CHAT_REQUEST_TIMEOUT_MS = 90_000
+const WAKE_UP_DELAY_MS = 8_000
+const NETWORK_RETRY_DELAY_MS = 5_000
 
 const suggestedQuestions = [
   'Registration and clearance',
@@ -19,13 +21,29 @@ function createConversationId() {
   return `lasu-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
+async function fetchChat(message, conversationId, signal) {
+  const response = await fetch(`${API_URL}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, conversation_id: conversationId }),
+    signal,
+  })
+  let result
+  try {
+    result = await response.json()
+  } catch (error) {
+    if (error instanceof TypeError) throw error
+    result = null
+  }
+  return { response, result }
+}
+
 function App() {
-  const [logoUnavailable, setLogoUnavailable] = useState(false)
   const [conversationId, setConversationId] = useState(createConversationId)
   const [messages, setMessages] = useState([])
   const [messageText, setMessageText] = useState('')
   const [isSending, setIsSending] = useState(false)
-  const [isFirstRequest, setIsFirstRequest] = useState(false)
+  const [showWakeUpMessage, setShowWakeUpMessage] = useState(false)
   const conversationEndRef = useRef(null)
 
   useEffect(() => {
@@ -39,9 +57,15 @@ function App() {
   async function sendMessage(text) {
     const message = text.trim()
     if (!message || isSending) return
-    const isFirstMessage = messages.length === 0
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), CHAT_REQUEST_TIMEOUT_MS)
+    const requestController = new AbortController()
+    const requestTimeoutId = setTimeout(
+      () => requestController.abort(),
+      CHAT_REQUEST_TIMEOUT_MS,
+    )
+    const wakeUpTimeoutId = setTimeout(
+      () => setShowWakeUpMessage(true),
+      WAKE_UP_DELAY_MS,
+    )
 
     setMessages((currentMessages) => [
       ...currentMessages,
@@ -49,16 +73,21 @@ function App() {
     ])
     setMessageText('')
     setIsSending(true)
-    setIsFirstRequest(isFirstMessage)
+    setShowWakeUpMessage(false)
 
     try {
-      const response = await fetch(`${API_URL}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message, conversation_id: conversationId }),
-        signal: controller.signal,
-      })
-      const result = await response.json().catch(() => null)
+      let chatResult
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          chatResult = await fetchChat(message, conversationId, requestController.signal)
+          break
+        } catch (error) {
+          const isNetworkError = error instanceof TypeError && error.name !== 'AbortError'
+          if (!isNetworkError || attempt === 1) throw error
+          await new Promise((resolve) => setTimeout(resolve, NETWORK_RETRY_DELAY_MS))
+        }
+      }
+      const { response, result } = chatResult
 
       if (!response.ok) {
         const detail = typeof result?.detail === 'string' ? result.detail : null
@@ -77,20 +106,22 @@ function App() {
         { id: createConversationId(), role: 'assistant', content: result.reply },
       ])
     } catch (error) {
-      const errorMessage = error.name === 'AbortError'
+      const isNetworkError = error instanceof TypeError && error.name !== 'AbortError'
+      const errorMessage = error?.name === 'AbortError'
         ? 'The assistant is taking longer than expected. Please try again.'
-        : error instanceof TypeError
-          ? 'I could not connect to the assistant. Check that the backend server is running and try again.'
-          : error.message
+        : isNetworkError
+          ? "Kamila couldn't connect. Please try again in a moment."
+          : error?.message || 'The assistant could not answer. Please try again.'
 
       setMessages((currentMessages) => [
         ...currentMessages,
         { id: createConversationId(), role: 'assistant', content: errorMessage, isError: true },
       ])
     } finally {
-      clearTimeout(timeoutId)
+      clearTimeout(requestTimeoutId)
+      clearTimeout(wakeUpTimeoutId)
       setIsSending(false)
-      setIsFirstRequest(false)
+      setShowWakeUpMessage(false)
     }
   }
 
@@ -115,23 +146,15 @@ function App() {
   return (
     <div className="app-shell">
       <header className="top-bar">
-        <div className="logo-space" aria-label="Official LASU logo">
-          {logoUnavailable ? (
-            <span className="logo-placeholder">Official LASU logo</span>
-          ) : (
-            <img
-              className="university-logo"
-              src="/lasu-logo/lasu-logo.png"
-              alt="Lagos State University"
-              onError={() => setLogoUnavailable(true)}
-            />
-          )}
-        </div>
+        <div className="kamila-avatar" aria-label="Kamila avatar">K</div>
         <div className="top-bar-actions">
           <button className="new-chat-button" type="button" onClick={handleNewChat} disabled={isSending}>
             <span aria-hidden="true">+</span> New chat
           </button>
-          <div className="app-name">LASU Assistant</div>
+          <div className="brand-lockup">
+            <div className="app-name">Kamila</div>
+            <div className="app-subtitle">Personal assistant for Lasuites</div>
+          </div>
         </div>
       </header>
 
@@ -178,10 +201,10 @@ function App() {
                 <div
                   className="message-row message-row--assistant typing-row"
                   role="status"
-                  aria-label={isFirstRequest ? 'waking up the assistant, please wait' : 'Replying'}
+                  aria-label={showWakeUpMessage ? 'Waking up Kamila, this can take up to a minute' : 'Replying'}
                 >
-                  <span>{isFirstRequest ? 'waking up the assistant, please wait' : 'replying'}</span>
-                  {!isFirstRequest && (
+                  <span>{showWakeUpMessage ? 'Waking up Kamila, this can take up to a minute...' : 'replying'}</span>
+                  {!showWakeUpMessage && (
                     <span className="typing-dots" aria-hidden="true">
                       <span className="typing-dot">.</span>
                       <span className="typing-dot">.</span>
@@ -214,8 +237,8 @@ function App() {
 
           <form className="message-composer" onSubmit={handleSubmit}>
             <textarea
-              aria-label="Message LASU Assistant"
-              placeholder="Message LASU Assistant"
+              aria-label="Message Kamila"
+              placeholder="Message Kamila"
               rows="1"
               value={messageText}
               onChange={(event) => setMessageText(event.target.value)}
@@ -233,7 +256,9 @@ function App() {
               </svg>
             </button>
           </form>
-          <p className="composer-note">Press Enter to send; Shift + Enter for a new line</p>
+          <p className="composer-note">
+            Kamila is an unofficial student assistant and can make mistakes. Please verify important information with official LASU sources.
+          </p>
         </section>
       </main>
     </div>
