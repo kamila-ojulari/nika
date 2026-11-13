@@ -56,52 +56,59 @@ button {
 .top-bar {
   z-index: 1;
   display: flex;
-  min-height: 64px;
+  min-height: 60px;
   align-items: center;
   justify-content: space-between;
-  padding: 0 clamp(18px, 4vw, 44px);
+  padding: 0 clamp(18px, 4vw, 40px);
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
 
+.brand-lockup {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-copy {
+  min-width: 0;
+}
+
 .app-name {
-  color: var(--portal-blue);
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  color: #526d80;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
   white-space: nowrap;
 }
 
 .app-subtitle {
-  margin-top: 2px;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.3;
+  margin-top: 1px;
+  color: #89949c;
+  font-size: 10px;
+  line-height: 1.25;
 }
 
 .top-bar-actions {
   display: flex;
   align-items: center;
-  gap: 22px;
-}
-
-.brand-lockup {
-  text-align: right;
 }
 
 .new-chat-button {
   display: inline-flex;
-  min-height: 36px;
+  min-height: 34px;
   align-items: center;
-  gap: 6px;
-  padding: 0 12px;
+  gap: 5px;
+  padding: 0 10px;
   border: 1px solid #dce3e8;
-  border-radius: 8px;
+  border-radius: 9px;
   background: #fff;
-  color: #5b6c79;
+  color: #596b78;
   cursor: pointer;
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .new-chat-button span {
@@ -112,7 +119,7 @@ button {
 
 .new-chat-button:hover:not(:disabled) {
   border-color: #a9c2d1;
-  background: #f8fbfd;
+  background: #f7fafc;
 }
 
 .new-chat-button:disabled {
@@ -122,16 +129,16 @@ button {
 
 .kamila-avatar {
   display: grid;
-  width: 40px;
-  height: 40px;
-  flex: 0 0 40px;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
   place-items: center;
-  border: 1px solid #c7dce9;
+  border: 1px solid #d5e3eb;
   border-radius: 50%;
-  background: var(--portal-blue-light);
-  color: var(--portal-blue);
-  font-size: 18px;
-  font-weight: 700;
+  background: #f3f8fb;
+  color: #527b96;
+  font-size: 15px;
+  font-weight: 650;
 }
 
 .chat-layout {
@@ -165,57 +172,70 @@ button {
 .empty-conversation {
   width: 100%;
   margin: auto 0;
-  padding: 50px 0 64px;
+  padding: 36px 0 44px;
   text-align: center;
 }
 
 .welcome-title {
-  margin: 0 0 10px;
+  max-width: 560px;
+  margin: 0 auto 9px;
   color: var(--portal-blue);
-  font-size: clamp(21px, 3vw, 27px);
+  font-size: clamp(21px, 2.5vw, 25px);
   font-weight: 550;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.03em;
+  line-height: 1.3;
 }
 
 .welcome-caption {
-  max-width: 520px;
+  max-width: 500px;
   margin: 0 auto;
   color: var(--muted);
-  font-size: 14px;
-  line-height: 1.65;
+  font-size: 13px;
+  line-height: 1.55;
 }
 
 .composer-area {
   width: 100%;
-  padding: 15px 0 max(18px, env(safe-area-inset-bottom));
+  max-width: 760px;
+  align-self: center;
+  padding: 12px 0 max(16px, env(safe-area-inset-bottom));
   background: var(--page);
 }
 
 .suggestions {
   display: flex;
-  justify-content: center;
-  gap: 9px;
-  margin: 0 auto 13px;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  margin: 0 auto 12px;
+  padding: 2px 2px 5px;
+  scrollbar-width: none;
+}
+
+.suggestions::-webkit-scrollbar {
+  display: none;
 }
 
 .suggestion-button {
-  min-height: 35px;
-  padding: 0 13px;
-  border: 1px solid #E5E7EB;
+  min-height: 33px;
+  flex: 0 0 auto;
+  padding: 0 12px;
+  border: 1px solid #e0e6eb;
   border-radius: 18px;
-  background: #E5E7EB;
-
-
-  color: #272b2f;
+  background: #fff;
+  color: #586773;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 500;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 .suggestion-button:hover,
 .suggestion-button:focus-visible {
-  border-color: #1563bcb3;
-  background: #5988cee6;
+  border-color: #b6ccda;
+  background: #f3f8fb;
   outline: none;
 }
 
@@ -456,49 +476,15 @@ button {
   }
 
   .top-bar {
-    display: grid;
-    height: 56px;
     min-height: 56px;
     flex: 0 0 56px;
-    grid-template-columns: 36px minmax(0, 1fr) auto;
-    column-gap: 9px;
-    padding: 0 15px;
-  }
-
-  .kamila-avatar {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .top-bar-actions {
-    display: contents;
-  }
-
-  .brand-lockup {
-    grid-column: 2;
-    grid-row: 1;
-    max-width: none;
-    text-align: left;
+    padding: 0 14px;
   }
 
   .new-chat-button {
-    min-height: 34px;
-    grid-column: 3;
-    grid-row: 1;
-    gap: 5px;
-    padding: 0 10px;
-    font-size: 14px;
-  }
-
-  .app-name {
-    font-size: 15px;
-  }
-
-  .kamila-avatar {
-    width: 36px;
-    height: 36px;
-    flex-basis: 36px;
-    font-size: 16px;
+    min-height: 32px;
+    padding: 0 9px;
+    font-size: 11px;
   }
 
   .app-subtitle {
@@ -510,40 +496,31 @@ button {
   }
 
   .empty-conversation {
-    padding: 38px 4px 48px;
+    padding: 26px 4px 32px;
   }
 
   .welcome-title {
-    font-size: 22px;
+    max-width: 420px;
+    font-size: 21px;
   }
 
   .welcome-caption {
-    font-size: 13px;
+    max-width: 400px;
+    font-size: 12px;
   }
 
   .composer-area {
-    padding-top: 10px;
-    padding-bottom: calc(8px + env(safe-area-inset-bottom));
+    padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
   }
 
   .suggestions {
-    justify-content: flex-start;
-    overflow-x: auto;
-    margin: 0 auto 12px;
+    margin-bottom: 12px;
     margin-right: -14px;
-    padding: 0 14px 3px 0;
-    scrollbar-width: none;
-  }
-
-  .suggestions::-webkit-scrollbar {
-    display: none;
+    padding: 2px 14px 5px 2px;
   }
 
   .suggestion-button {
-    flex: 0 0 auto;
-    min-height: 33px;
-    padding: 0 11px;
-    font-size: 11px;
+    min-height: 32px;
   }
 
   .message-composer {
@@ -573,18 +550,10 @@ button {
 
 @media (max-width: 380px) {
   .top-bar {
-    padding: 0 11px;
+    padding: 0 12px;
   }
 
   .app-name {
     font-size: 14px;
   }
-
-  .kamila-avatar {
-    width: 32px;
-    height: 32px;
-    flex-basis: 32px;
-    font-size: 15px;
-  }
-
 }

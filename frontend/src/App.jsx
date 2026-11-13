@@ -146,15 +146,17 @@ function App() {
   return (
     <div className="app-shell">
       <header className="top-bar">
-        <div className="kamila-avatar" aria-label="Kamila avatar">K</div>
+        <div className="brand-lockup">
+          <div className="kamila-avatar" aria-label="Kamila avatar">K</div>
+          <div className="brand-copy">
+            <div className="app-name">Kamila</div>
+            <div className="app-subtitle">Personal assistant for Lasuites</div>
+          </div>
+        </div>
         <div className="top-bar-actions">
           <button className="new-chat-button" type="button" onClick={handleNewChat} disabled={isSending}>
             <span aria-hidden="true">+</span> New chat
           </button>
-          <div className="brand-lockup">
-            <div className="app-name">Kamila</div>
-            <div className="app-subtitle">Personal assistant for Lasuites</div>
-          </div>
         </div>
       </header>
 
