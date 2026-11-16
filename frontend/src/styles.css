@@ -76,7 +76,7 @@ button {
 }
 
 .app-name {
-  color: #526d80;
+  color: var(--portal-blue);
   font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.015em;
