@@ -110,7 +110,7 @@ function App() {
       const errorMessage = error?.name === 'AbortError'
         ? 'The assistant is taking longer than expected. Please try again.'
         : isNetworkError
-          ? "Kamila couldn't connect. Please try again in a moment."
+          ? "Nika couldn't connect. Please try again in a moment."
           : error?.message || 'The assistant could not answer. Please try again.'
 
       setMessages((currentMessages) => [
@@ -147,9 +147,9 @@ function App() {
     <div className="app-shell">
       <header className="top-bar">
         <div className="brand-lockup">
-          <div className="kamila-avatar" aria-label="Kamila avatar">K</div>
+          <div className="nika-mark" aria-label="Nika logo">N</div>
           <div className="brand-copy">
-            <div className="app-name">Kamila</div>
+            <div className="app-name">Nika</div>
             <div className="app-subtitle">Personal assistant for Lasuites</div>
           </div>
         </div>
@@ -203,9 +203,9 @@ function App() {
                 <div
                   className="message-row message-row--assistant typing-row"
                   role="status"
-                  aria-label={showWakeUpMessage ? 'Waking up Kamila, this can take up to a minute' : 'Replying'}
+                  aria-label={showWakeUpMessage ? 'Waking up Nika, this can take up to a minute' : 'Replying'}
                 >
-                  <span>{showWakeUpMessage ? 'Waking up Kamila, this can take up to a minute...' : 'replying'}</span>
+                  <span>{showWakeUpMessage ? 'Waking up Nika, this can take up to a minute...' : 'replying'}</span>
                   {!showWakeUpMessage && (
                     <span className="typing-dots" aria-hidden="true">
                       <span className="typing-dot">.</span>
@@ -239,8 +239,8 @@ function App() {
 
           <form className="message-composer" onSubmit={handleSubmit}>
             <textarea
-              aria-label="Message Kamila"
-              placeholder="Message Kamila"
+              aria-label="Message Nika"
+              placeholder="Message Nika"
               rows="1"
               value={messageText}
               onChange={(event) => setMessageText(event.target.value)}
@@ -259,7 +259,7 @@ function App() {
             </button>
           </form>
           <p className="composer-note">
-            Kamila is an unofficial student assistant and can make mistakes. Please verify important information with official LASU sources.
+            Nika is an unofficial student assistant and can make mistakes. Please verify important information with official LASU sources.
           </p>
         </section>
       </main>

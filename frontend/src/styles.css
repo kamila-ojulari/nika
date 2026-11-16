@@ -127,7 +127,7 @@ button {
   opacity: 0.55;
 }
 
-.kamila-avatar {
+.nika-mark {
   display: grid;
   width: 32px;
   height: 32px;
@@ -135,10 +135,15 @@ button {
   place-items: center;
   border: 1px solid #d5e3eb;
   border-radius: 50%;
-  background: #f3f8fb;
+  background: radial-gradient(circle at 32% 25%, #fff 0, #f3f8fb 72%);
+  box-shadow: inset 0 0 0 2px #fff;
   color: #527b96;
-  font-size: 15px;
-  font-weight: 650;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 19px;
+  font-style: italic;
+  font-weight: 700;
+  letter-spacing: -0.08em;
+  padding-right: 2px;
 }
 
 .chat-layout {
