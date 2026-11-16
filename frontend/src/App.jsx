@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
 
 const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
 const CHAT_REQUEST_TIMEOUT_MS = 90_000
 const WAKE_UP_DELAY_MS = 8_000
 const NETWORK_RETRY_DELAY_MS = 5_000
+const CHAT_STORAGE_KEY = 'nika_chat_history'
+const MAX_SAVED_CHATS = 30
 
 const suggestedQuestions = [
   'Registration and clearance',
@@ -19,6 +20,43 @@ function createConversationId() {
   }
 
   return `lasu-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+function readChatHistory() {
+  try {
+    const storedValue = window.localStorage.getItem(CHAT_STORAGE_KEY)
+    const parsedValue = storedValue ? JSON.parse(storedValue) : []
+    if (!Array.isArray(parsedValue)) return []
+
+    return parsedValue
+      .filter((chat) => (
+        chat &&
+        typeof chat.id === 'string' &&
+        typeof chat.title === 'string' &&
+        Array.isArray(chat.messages)
+      ))
+      .map((chat) => ({
+        id: chat.id,
+        title: chat.title,
+        updatedAt: typeof chat.updatedAt === 'string' ? chat.updatedAt : '',
+        messages: chat.messages
+          .filter((message) => (
+            message &&
+            (message.role === 'user' || message.role === 'assistant') &&
+            typeof message.content === 'string'
+          ))
+          .map((message) => ({
+            id: typeof message.id === 'string' ? message.id : createConversationId(),
+            role: message.role,
+            content: message.content,
+            ...(message.isError ? { isError: true } : {}),
+          })),
+      }))
+      .sort((first, second) => Date.parse(second.updatedAt) - Date.parse(first.updatedAt))
+      .slice(0, MAX_SAVED_CHATS)
+  } catch {
+    return []
+  }
 }
 
 async function fetchChat(message, conversationId, signal) {
@@ -39,16 +77,42 @@ async function fetchChat(message, conversationId, signal) {
 }
 
 function App() {
-  const [conversationId, setConversationId] = useState(createConversationId)
-  const [messages, setMessages] = useState([])
+  const [initialHistory] = useState(readChatHistory)
+  const [conversations, setConversations] = useState(initialHistory)
+  const conversationsRef = useRef(initialHistory)
+  const firstConversation = initialHistory[0]
+  const [conversationId, setConversationId] = useState(
+    () => firstConversation?.id || createConversationId(),
+  )
+  const conversationIdRef = useRef(conversationId)
+  const [messages, setMessages] = useState(firstConversation?.messages || [])
+  const messagesRef = useRef(firstConversation?.messages || [])
   const [messageText, setMessageText] = useState('')
   const [isSending, setIsSending] = useState(false)
   const [showWakeUpMessage, setShowWakeUpMessage] = useState(false)
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false)
   const conversationEndRef = useRef(null)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(conversations))
+    } catch {
+      // Keep the chat usable when browser storage is unavailable.
+    }
+  }, [conversations])
 
   useEffect(() => {
     conversationEndRef.current?.scrollIntoView({ block: 'end' })
   }, [messages, isSending])
+
+  useEffect(() => {
+    function closeHistoryOnEscape(event) {
+      if (event.key === 'Escape') setIsHistoryOpen(false)
+    }
+
+    window.addEventListener('keydown', closeHistoryOnEscape)
+    return () => window.removeEventListener('keydown', closeHistoryOnEscape)
+  }, [])
 
   useEffect(() => {
     fetch(`${API_URL}/health`).catch(() => {})
@@ -57,6 +121,7 @@ function App() {
   async function sendMessage(text) {
     const message = text.trim()
     if (!message || isSending) return
+    const activeConversationId = conversationIdRef.current
     const requestController = new AbortController()
     const requestTimeoutId = setTimeout(
       () => requestController.abort(),
@@ -67,10 +132,7 @@ function App() {
       WAKE_UP_DELAY_MS,
     )
 
-    setMessages((currentMessages) => [
-      ...currentMessages,
-      { id: createConversationId(), role: 'user', content: message },
-    ])
+    appendMessage(activeConversationId, { id: createConversationId(), role: 'user', content: message })
     setMessageText('')
     setIsSending(true)
     setShowWakeUpMessage(false)
@@ -79,7 +141,7 @@ function App() {
       let chatResult
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
-          chatResult = await fetchChat(message, conversationId, requestController.signal)
+          chatResult = await fetchChat(message, activeConversationId, requestController.signal)
           break
         } catch (error) {
           const isNetworkError = error instanceof TypeError && error.name !== 'AbortError'
@@ -101,10 +163,11 @@ function App() {
         throw new Error('The assistant returned an unexpected response. Please try again.')
       }
 
-      setMessages((currentMessages) => [
-        ...currentMessages,
-        { id: createConversationId(), role: 'assistant', content: result.reply },
-      ])
+      appendMessage(activeConversationId, {
+        id: createConversationId(),
+        role: 'assistant',
+        content: result.reply,
+      })
     } catch (error) {
       const isNetworkError = error instanceof TypeError && error.name !== 'AbortError'
       const errorMessage = error?.name === 'AbortError'
@@ -113,10 +176,12 @@ function App() {
           ? "Nika couldn't connect. Please try again in a moment."
           : error?.message || 'The assistant could not answer. Please try again.'
 
-      setMessages((currentMessages) => [
-        ...currentMessages,
-        { id: createConversationId(), role: 'assistant', content: errorMessage, isError: true },
-      ])
+      appendMessage(activeConversationId, {
+        id: createConversationId(),
+        role: 'assistant',
+        content: errorMessage,
+        isError: true,
+      })
     } finally {
       clearTimeout(requestTimeoutId)
       clearTimeout(wakeUpTimeoutId)
@@ -131,9 +196,93 @@ function App() {
   }
 
   function handleNewChat() {
+    if (isSending) return
+    const newConversationId = createConversationId()
+    conversationIdRef.current = newConversationId
+    messagesRef.current = []
     setMessages([])
     setMessageText('')
-    setConversationId(createConversationId())
+    setConversationId(newConversationId)
+    setIsHistoryOpen(false)
+  }
+
+  function appendMessage(targetConversationId, message) {
+    const existingConversation = conversationsRef.current.find(
+      (chat) => chat.id === targetConversationId,
+    )
+    const currentMessages = targetConversationId === conversationIdRef.current
+      ? messagesRef.current
+      : existingConversation?.messages || []
+    const nextMessages = [...currentMessages, message]
+
+    if (targetConversationId === conversationIdRef.current) {
+      messagesRef.current = nextMessages
+      setMessages(nextMessages)
+    }
+
+    const firstUserMessage = nextMessages.find(
+      (item) => item.role === 'user' && item.content.trim(),
+    )
+    if (!firstUserMessage) return
+
+    const nextConversation = {
+      id: targetConversationId,
+      title: firstUserMessage.content.trim().slice(0, 40),
+      messages: nextMessages,
+      updatedAt: new Date().toISOString(),
+    }
+    const nextHistory = [
+      nextConversation,
+      ...conversationsRef.current.filter((chat) => chat.id !== targetConversationId),
+    ]
+      .sort((first, second) => Date.parse(second.updatedAt) - Date.parse(first.updatedAt))
+      .slice(0, MAX_SAVED_CHATS)
+
+    conversationsRef.current = nextHistory
+    setConversations(nextHistory)
+  }
+
+  function handleSelectConversation(chat) {
+    if (isSending) return
+    conversationIdRef.current = chat.id
+    messagesRef.current = chat.messages
+    setConversationId(chat.id)
+    setMessages(chat.messages)
+    setMessageText('')
+    setIsHistoryOpen(false)
+  }
+
+  function handleDeleteConversation(targetConversationId) {
+    if (isSending) return
+    const nextHistory = conversationsRef.current.filter(
+      (chat) => chat.id !== targetConversationId,
+    )
+    conversationsRef.current = nextHistory
+    setConversations(nextHistory)
+
+    if (conversationIdRef.current === targetConversationId) {
+      const nextConversation = nextHistory[0]
+      const nextId = nextConversation?.id || createConversationId()
+      const nextMessages = nextConversation?.messages || []
+      conversationIdRef.current = nextId
+      messagesRef.current = nextMessages
+      setConversationId(nextId)
+      setMessages(nextMessages)
+      setMessageText('')
+    }
+  }
+
+  function handleClearAllConversations() {
+    if (isSending || !window.confirm('Clear all saved chats from this device?')) return
+    conversationsRef.current = []
+    setConversations([])
+    const nextId = createConversationId()
+    conversationIdRef.current = nextId
+    messagesRef.current = []
+    setConversationId(nextId)
+    setMessages([])
+    setMessageText('')
+    setIsHistoryOpen(false)
   }
 
   function handleInputKeyDown(event) {
@@ -146,21 +295,97 @@ function App() {
   return (
     <div className="app-shell">
       <header className="top-bar">
-        <div className="brand-lockup">
-          <div className="nika-mark" aria-label="Nika logo">N</div>
-          <div className="brand-copy">
-            <div className="app-name">Nika</div>
-            <div className="app-subtitle">Personal assistant for Lasuites</div>
-          </div>
-        </div>
-        <div className="top-bar-actions">
-          <button className="new-chat-button" type="button" onClick={handleNewChat} disabled={isSending}>
-            <span aria-hidden="true">+</span> New chat
-          </button>
-        </div>
+        <button
+          className="menu-button"
+          type="button"
+          aria-label={isHistoryOpen ? 'Close chat history' : 'Open chat history'}
+          aria-expanded={isHistoryOpen}
+          aria-controls="chat-history-panel"
+          onClick={() => setIsHistoryOpen((open) => !open)}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h16M4 16h10" />
+          </svg>
+        </button>
+        <div className="nika-mark" aria-label="Nika">N</div>
       </header>
 
-      <main className="chat-layout">
+      {isHistoryOpen && (
+        <button
+          className="history-overlay"
+          type="button"
+          aria-label="Close chat history"
+          onClick={() => setIsHistoryOpen(false)}
+        />
+      )}
+
+      <aside
+        className={`history-panel${isHistoryOpen ? ' history-panel--open' : ''}`}
+        id="chat-history-panel"
+        aria-label="Chat history panel"
+        aria-hidden={!isHistoryOpen}
+        inert={!isHistoryOpen}
+      >
+        <div className="history-panel-heading">
+          <span className="history-brand">Nika</span>
+        </div>
+        <button
+          className="history-new-chat"
+          type="button"
+          onClick={handleNewChat}
+          disabled={isSending}
+          tabIndex={isHistoryOpen ? 0 : -1}
+        >
+          <span aria-hidden="true">+</span> New chat
+        </button>
+        <h2 className="history-section-title">Chats</h2>
+        <div className="history-list">
+          {conversations.length === 0 ? (
+            <p className="history-empty">Your saved chats will appear here.</p>
+          ) : conversations.map((chat) => (
+            <div
+              className={`history-row${chat.id === conversationId ? ' history-row--active' : ''}`}
+              key={chat.id}
+            >
+              <button
+                className="history-chat-button"
+                type="button"
+                title={chat.title}
+                onClick={() => handleSelectConversation(chat)}
+                disabled={isSending}
+                tabIndex={isHistoryOpen ? 0 : -1}
+              >
+                {chat.title}
+              </button>
+              <button
+                className="history-delete-button"
+                type="button"
+                aria-label={`Delete ${chat.title}`}
+                onClick={() => handleDeleteConversation(chat.id)}
+                disabled={isSending}
+                tabIndex={isHistoryOpen ? 0 : -1}
+              >
+                x
+              </button>
+            </div>
+          ))}
+        </div>
+        <div className="history-panel-footer">
+          <button
+            className="history-clear-button"
+            type="button"
+            onClick={handleClearAllConversations}
+            disabled={isSending || conversations.length === 0}
+            tabIndex={isHistoryOpen ? 0 : -1}
+          >
+            Clear all chats
+          </button>
+          <p>Chats are saved on this device only.</p>
+        </div>
+
+      </aside>
+
+      <main className={`chat-layout${isHistoryOpen ? ' chat-layout--history-open' : ''}`}>
         <section className="conversation-area" aria-label="Conversation" aria-live="polite">
           {messages.length === 0 ? (
             <div className="empty-conversation">
@@ -182,19 +407,7 @@ function App() {
                     key={message.id}
                   >
                     <div className={`message-bubble${message.isError ? ' message-bubble--error' : ''}`}>
-                      {message.role === 'assistant' && !message.isError ? (
-                        <div className="message-markdown">
-                          <ReactMarkdown
-                            components={{
-                              a: ({ node, ...props }) => (
-                                <a {...props} target="_blank" rel="noopener noreferrer" />
-                              ),
-                            }}
-                          >
-                            {content}
-                          </ReactMarkdown>
-                        </div>
-                      ) : content}
+                      {content}
                     </div>
                   </div>
                 )

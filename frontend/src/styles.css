@@ -64,67 +64,32 @@ button {
   background: var(--surface);
 }
 
-.brand-lockup {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 10px;
-}
-
-.brand-copy {
-  min-width: 0;
-}
-
-.app-name {
-  color: var(--portal-blue);
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  white-space: nowrap;
-}
-
-.app-subtitle {
-  margin-top: 1px;
-  color: #89949c;
-  font-size: 10px;
-  line-height: 1.25;
-}
-
-.top-bar-actions {
-  display: flex;
-  align-items: center;
-}
-
-.new-chat-button {
-  display: inline-flex;
-  min-height: 34px;
-  align-items: center;
-  gap: 5px;
-  padding: 0 10px;
-  border: 1px solid #dce3e8;
+.menu-button {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  padding: 0;
+  border: 0;
   border-radius: 9px;
-  background: #fff;
-  color: #596b78;
+  background: transparent;
+  color: #627482;
   cursor: pointer;
-  font-size: 12px;
-  font-weight: 500;
-  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
-.new-chat-button span {
-  color: var(--portal-blue);
-  font-size: 17px;
-  line-height: 1;
+.menu-button:hover,
+.menu-button:focus-visible {
+  background: #edf3f7;
+  outline: none;
 }
 
-.new-chat-button:hover:not(:disabled) {
-  border-color: #a9c2d1;
-  background: #f7fafc;
-}
-
-.new-chat-button:disabled {
-  cursor: default;
-  opacity: 0.55;
+.menu-button svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.8;
 }
 
 .nika-mark {
@@ -146,6 +111,204 @@ button {
   padding-right: 2px;
 }
 
+.history-overlay {
+  display: none;
+}
+
+.history-panel {
+  position: fixed;
+  z-index: 30;
+  top: 60px;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  width: 280px;
+  flex-direction: column;
+  padding: 18px 13px 12px;
+  overflow: hidden;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 8px 0 24px rgb(40 55 68 / 5%);
+  transform: translateX(-102%);
+  transition: transform 180ms ease, visibility 180ms ease;
+  visibility: hidden;
+}
+
+.history-panel--open {
+  transform: translateX(0);
+  visibility: visible;
+}
+
+.history-panel-heading {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  padding: 0 10px;
+}
+
+.history-brand {
+  color: var(--portal-blue);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.history-new-chat {
+  display: flex;
+  width: 100%;
+  min-height: 39px;
+  align-items: center;
+  gap: 9px;
+  margin: 12px 0 22px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fff;
+  color: #4f606c;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.history-new-chat span {
+  color: var(--portal-blue);
+  font-size: 19px;
+  line-height: 1;
+}
+
+.history-new-chat:hover:not(:disabled) {
+  border-color: #c1d4df;
+  background: #f7fafc;
+}
+
+.history-new-chat:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.history-section-title {
+  margin: 0 10px 8px;
+  color: #89949c;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.history-list {
+  min-height: 0;
+  flex: 1;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.history-empty {
+  margin: 8px 10px;
+  color: #929da6;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.history-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+  margin: 2px 0;
+  padding: 2px 4px 2px 9px;
+  border-radius: 8px;
+}
+
+.history-row--active {
+  background: #edf5fa;
+}
+
+.history-chat-button {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  padding: 7px 0;
+  border: 0;
+  background: transparent;
+  color: #4c5b66;
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-row--active .history-chat-button {
+  color: #345f7b;
+  font-weight: 550;
+}
+
+.history-chat-button:disabled {
+  cursor: default;
+}
+
+.history-delete-button {
+  display: grid;
+  width: 27px;
+  height: 27px;
+  flex: 0 0 27px;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #8a969e;
+  cursor: pointer;
+  font-size: 17px;
+  line-height: 1;
+  opacity: 0;
+}
+
+.history-row:hover .history-delete-button,
+.history-row--active .history-delete-button,
+.history-delete-button:focus-visible {
+  opacity: 1;
+}
+
+.history-delete-button:hover:not(:disabled) {
+  background: #fff;
+  color: #875d5a;
+}
+
+.history-delete-button:disabled {
+  cursor: default;
+}
+
+.history-panel-footer {
+  margin-top: 12px;
+  padding: 10px 9px 0;
+  border-top: 1px solid #edf0f2;
+}
+
+.history-clear-button {
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: #687783;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.history-clear-button:hover:not(:disabled) {
+  color: #875d5a;
+}
+
+.history-clear-button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.history-panel-footer p {
+  margin: 7px 0 0;
+  color: #99a2a9;
+  font-size: 10px;
+}
+
 .chat-layout {
   display: flex;
   width: 100%;
@@ -155,6 +318,13 @@ button {
   flex-direction: column;
   align-self: center;
   padding: 0 clamp(18px, 4vw, 36px);
+}
+
+.chat-layout--history-open {
+  width: calc(100% - 280px);
+  max-width: 1060px;
+  margin-left: 280px;
+  align-self: flex-start;
 }
 
 .conversation-area {
@@ -349,6 +519,7 @@ button {
   font-size: 14px;
   line-height: 1.65;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .message-row--user .message-bubble {
@@ -356,71 +527,6 @@ button {
   border-color: var(--portal-blue);
   background: var(--portal-blue);
   color: #fff;
-}
-
-.message-markdown > :first-child {
-  margin-top: 0;
-}
-
-.message-markdown > :last-child {
-  margin-bottom: 0;
-}
-
-.message-markdown p {
-  margin: 0 0 12px;
-}
-
-.message-markdown h1,
-.message-markdown h2,
-.message-markdown h3,
-.message-markdown h4,
-.message-markdown h5,
-.message-markdown h6 {
-  margin: 18px 0 8px;
-  color: inherit;
-  font-weight: 650;
-  line-height: 1.35;
-}
-
-.message-markdown h1 {
-  font-size: 1.35em;
-}
-
-.message-markdown h2 {
-  font-size: 1.22em;
-}
-
-.message-markdown h3 {
-  font-size: 1.12em;
-}
-
-.message-markdown h4,
-.message-markdown h5,
-.message-markdown h6 {
-  font-size: 1.05em;
-}
-
-.message-markdown ul,
-.message-markdown ol {
-  margin: 0 0 12px;
-  padding-left: 1.5em;
-}
-
-.message-markdown li + li {
-  margin-top: 4px;
-}
-
-.message-markdown a {
-  color: var(--portal-blue);
-  overflow-wrap: anywhere;
-}
-
-.message-markdown code {
-  overflow-wrap: anywhere;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: #f0f3f5;
-  font-size: 0.92em;
 }
 
 .message-bubble--error {
@@ -486,14 +592,36 @@ button {
     padding: 0 14px;
   }
 
-  .new-chat-button {
-    min-height: 32px;
-    padding: 0 9px;
-    font-size: 11px;
+  .history-overlay {
+    position: fixed;
+    z-index: 39;
+    top: 56px;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: block;
+    border: 0;
+    background: rgb(25 37 47 / 30%);
+    cursor: pointer;
   }
 
-  .app-subtitle {
-    display: none;
+  .history-panel {
+    z-index: 40;
+    top: 56px;
+    width: min(84vw, 320px);
+    padding: 15px 12px 11px;
+    box-shadow: 12px 0 28px rgb(31 45 56 / 12%);
+  }
+
+  .history-delete-button {
+    opacity: 1;
+  }
+
+  .chat-layout--history-open {
+    width: 100%;
+    max-width: 1060px;
+    margin-left: 0;
+    align-self: center;
   }
 
   .chat-layout {
@@ -571,9 +699,5 @@ button {
 @media (max-width: 380px) {
   .top-bar {
     padding: 0 12px;
-  }
-
-  .app-name {
-    font-size: 14px;
   }
 }
