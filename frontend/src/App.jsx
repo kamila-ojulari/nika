@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
 
 const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
 const CHAT_REQUEST_TIMEOUT_MS = 90_000
@@ -91,7 +92,11 @@ function App() {
   const [isSending, setIsSending] = useState(false)
   const [showWakeUpMessage, setShowWakeUpMessage] = useState(false)
   const [isHistoryOpen, setIsHistoryOpen] = useState(false)
+  const [isCompactLayout, setIsCompactLayout] = useState(
+    () => window.matchMedia('(max-width: 899px)').matches,
+  )
   const conversationEndRef = useRef(null)
+  const sidebarIsVisible = isCompactLayout ? isHistoryOpen : !isHistoryOpen
 
   useEffect(() => {
     try {
@@ -112,6 +117,16 @@ function App() {
 
     window.addEventListener('keydown', closeHistoryOnEscape)
     return () => window.removeEventListener('keydown', closeHistoryOnEscape)
+  }, [])
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(max-width: 899px)')
+    const updateLayout = () => {
+      setIsCompactLayout(mediaQuery.matches)
+      setIsHistoryOpen(false)
+    }
+    mediaQuery.addEventListener('change', updateLayout)
+    return () => mediaQuery.removeEventListener('change', updateLayout)
   }, [])
 
   useEffect(() => {
@@ -294,39 +309,15 @@ function App() {
 
   return (
     <div className="app-shell">
-      <header className="top-bar">
-        <button
-          className="menu-button"
-          type="button"
-          aria-label={isHistoryOpen ? 'Close chat history' : 'Open chat history'}
-          aria-expanded={isHistoryOpen}
-          aria-controls="chat-history-panel"
-          onClick={() => setIsHistoryOpen((open) => !open)}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 7h16M4 16h10" />
-          </svg>
-        </button>
-        <div className="nika-mark" aria-label="Nika">N</div>
-      </header>
-
-      {isHistoryOpen && (
-        <button
-          className="history-overlay"
-          type="button"
-          aria-label="Close chat history"
-          onClick={() => setIsHistoryOpen(false)}
-        />
-      )}
-
       <aside
-        className={`history-panel${isHistoryOpen ? ' history-panel--open' : ''}`}
+        className={`history-panel${isCompactLayout && isHistoryOpen ? ' history-panel--open' : ''}${!isCompactLayout && isHistoryOpen ? ' history-panel--collapsed' : ''}`}
         id="chat-history-panel"
         aria-label="Chat history panel"
-        aria-hidden={!isHistoryOpen}
-        inert={!isHistoryOpen}
+        aria-hidden={!sidebarIsVisible}
+        inert={!sidebarIsVisible}
       >
         <div className="history-panel-heading">
+          <div className="nika-mark nika-mark--sidebar" aria-hidden="true">N</div>
           <span className="history-brand">Nika</span>
         </div>
         <button
@@ -334,7 +325,7 @@ function App() {
           type="button"
           onClick={handleNewChat}
           disabled={isSending}
-          tabIndex={isHistoryOpen ? 0 : -1}
+          tabIndex={sidebarIsVisible ? 0 : -1}
         >
           <span aria-hidden="true">+</span> New chat
         </button>
@@ -353,7 +344,7 @@ function App() {
                 title={chat.title}
                 onClick={() => handleSelectConversation(chat)}
                 disabled={isSending}
-                tabIndex={isHistoryOpen ? 0 : -1}
+                tabIndex={sidebarIsVisible ? 0 : -1}
               >
                 {chat.title}
               </button>
@@ -363,7 +354,7 @@ function App() {
                 aria-label={`Delete ${chat.title}`}
                 onClick={() => handleDeleteConversation(chat.id)}
                 disabled={isSending}
-                tabIndex={isHistoryOpen ? 0 : -1}
+                tabIndex={sidebarIsVisible ? 0 : -1}
               >
                 x
               </button>
@@ -376,7 +367,7 @@ function App() {
             type="button"
             onClick={handleClearAllConversations}
             disabled={isSending || conversations.length === 0}
-            tabIndex={isHistoryOpen ? 0 : -1}
+            tabIndex={sidebarIsVisible ? 0 : -1}
           >
             Clear all chats
           </button>
@@ -385,7 +376,35 @@ function App() {
 
       </aside>
 
-      <main className={`chat-layout${isHistoryOpen ? ' chat-layout--history-open' : ''}`}>
+      {isCompactLayout && isHistoryOpen && (
+        <button
+          className="history-overlay"
+          type="button"
+          aria-label="Close chat history"
+          onClick={() => setIsHistoryOpen(false)}
+        />
+      )}
+
+      <div className={`main-area${!isCompactLayout && isHistoryOpen ? ' main-area--sidebar-collapsed' : ''}`}>
+        <header className="top-bar">
+          <button
+            className="menu-button"
+            type="button"
+            aria-label={isCompactLayout
+              ? isHistoryOpen ? 'Close chat history' : 'Open chat history'
+              : isHistoryOpen ? 'Show chat history' : 'Hide chat history'}
+            aria-expanded={isCompactLayout ? isHistoryOpen : !isHistoryOpen}
+            aria-controls="chat-history-panel"
+            onClick={() => setIsHistoryOpen((open) => !open)}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h16M4 16h10" />
+            </svg>
+          </button>
+          <div className="nika-mark" aria-label="Nika">N</div>
+        </header>
+
+      <main className="chat-layout">
         <section className="conversation-area" aria-label="Conversation" aria-live="polite">
           {messages.length === 0 ? (
             <div className="empty-conversation">
@@ -407,7 +426,19 @@ function App() {
                     key={message.id}
                   >
                     <div className={`message-bubble${message.isError ? ' message-bubble--error' : ''}`}>
-                      {content}
+                      {message.role === 'assistant' && !message.isError ? (
+                        <div className="message-markdown">
+                          <ReactMarkdown
+                            components={{
+                              a: ({ node, ...props }) => (
+                                <a {...props} target="_blank" rel="noopener noreferrer" />
+                              ),
+                            }}
+                          >
+                            {content}
+                          </ReactMarkdown>
+                        </div>
+                      ) : content}
                     </div>
                   </div>
                 )
@@ -476,6 +507,7 @@ function App() {
           </p>
         </section>
       </main>
+      </div>
     </div>
   )
 }
