@@ -109,6 +109,41 @@ button {
   stroke-width: 1.8;
 }
 
+.topbar-new-chat {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.topbar-new-chat span {
+  color: var(--portal-blue);
+  font-size: 17px;
+  line-height: 1;
+}
+
+.topbar-new-chat:hover:not(:disabled),
+.topbar-new-chat:focus-visible {
+  border-color: #b9c9d4;
+  background: #f8fafb;
+  outline: none;
+}
+
+.topbar-new-chat:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
 .nika-mark {
   display: block;
   width: 32px;
@@ -792,5 +827,12 @@ button {
 @media (max-width: 380px) {
   .top-bar {
     padding: 0 12px;
+  }
+
+  .topbar-new-chat {
+    min-height: 32px;
+    gap: 5px;
+    padding: 0 9px;
+    font-size: 11px;
   }
 }

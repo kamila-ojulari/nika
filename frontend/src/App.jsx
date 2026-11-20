@@ -406,7 +406,14 @@ function App() {
               <path d="M4 7h16M4 16h10" />
             </svg>
           </button>
-          <img className="nika-mark" src="/lasu-logo/nika-logo.jpeg" alt="Nika logo" />
+          <button
+            className="topbar-new-chat"
+            type="button"
+            onClick={handleNewChat}
+            disabled={isSending}
+          >
+            <span aria-hidden="true">+</span> New chat
+          </button>
         </header>
 
       <main className="chat-layout">
