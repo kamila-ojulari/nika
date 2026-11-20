@@ -144,17 +144,6 @@ button {
   opacity: 0.55;
 }
 
-.nika-mark {
-  display: block;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
-  border: 1px solid #d5e3eb;
-  border-radius: 50%;
-  background: #fff;
-  object-fit: cover;
-}
-
 .history-overlay {
   display: none;
 }
@@ -198,12 +187,6 @@ button {
   font-size: 15px;
   font-weight: 600;
   letter-spacing: 0.01em;
-}
-
-.nika-mark--sidebar {
-  width: 30px;
-  height: 30px;
-  flex-basis: 30px;
 }
 
 .history-new-chat {

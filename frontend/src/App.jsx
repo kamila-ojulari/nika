@@ -317,12 +317,6 @@ function App() {
         inert={!sidebarIsVisible}
       >
         <div className="history-panel-heading">
-          <img
-            className="nika-mark nika-mark--sidebar"
-            src="/lasu-logo/nika-logo.jpeg"
-            alt=""
-            aria-hidden="true"
-          />
           <span className="history-brand">Nika</span>
         </div>
         <button
