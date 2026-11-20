@@ -317,7 +317,12 @@ function App() {
         inert={!sidebarIsVisible}
       >
         <div className="history-panel-heading">
-          <div className="nika-mark nika-mark--sidebar" aria-hidden="true">N</div>
+          <img
+            className="nika-mark nika-mark--sidebar"
+            src="/lasu-logo/nika-logo.jpeg"
+            alt=""
+            aria-hidden="true"
+          />
           <span className="history-brand">Nika</span>
         </div>
         <button
@@ -401,7 +406,7 @@ function App() {
               <path d="M4 7h16M4 16h10" />
             </svg>
           </button>
-          <div className="nika-mark" aria-label="Nika">N</div>
+          <img className="nika-mark" src="/lasu-logo/nika-logo.jpeg" alt="Nika logo" />
         </header>
 
       <main className="chat-layout">
