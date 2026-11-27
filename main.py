@@ -1,4 +1,5 @@
 import os
+import hmac
 import logging
 import multiprocessing
 import re
@@ -32,7 +33,13 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
 from pydantic import BaseModel, Field
-from database import initialize_database, load_recent_history, save_successful_turn
+from database import (
+    get_usage_stats,
+    initialize_database,
+    load_recent_history,
+    record_usage,
+    save_successful_turn,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 logger = logging.getLogger(__name__)
@@ -377,6 +384,7 @@ class ChatRequest(BaseModel):
 
     message: str
     conversation_id: str = Field(min_length=1, max_length=128)
+    visitor_id: str = Field(min_length=1, max_length=128)
 
 
 class ChatResponse(BaseModel):
@@ -403,6 +411,22 @@ def log_empty_model_response(response):
 async def health_check() -> dict[str, str]:
     """Report that the API process is responding."""
     return {"status": "ok"}
+
+
+@app.get("/admin/stats")
+def admin_stats(key: str | None = None):
+    """Return usage totals only when the configured admin key matches."""
+    expected_key = os.getenv("ADMIN_KEY")
+    if (
+        not expected_key
+        or key is None
+        or not hmac.compare_digest(
+            key.encode("utf-8"),
+            expected_key.encode("utf-8"),
+        )
+    ):
+        raise HTTPException(status_code=404, detail="Not found")
+    return get_usage_stats()
 
 
 @app.get("/")
@@ -481,6 +505,16 @@ def chat(request: ChatRequest) -> ChatResponse:
     try:
         try:
             answer = ask(request.message, request.conversation_id, today)
+            response_time_seconds = time.perf_counter() - request_started_at
+            try:
+                record_usage(
+                    request.visitor_id,
+                    request.conversation_id,
+                    response_time_seconds,
+                )
+            except Exception as error:
+                # Keep a successful answer available if analytics storage fails.
+                logger.error("Usage record failed (%s).", type(error).__name__)
         except Exception as error:
             # Error messages can contain user input or credentials; log only the type.
             logger.error("LASU agent request failed (%s).", type(error).__name__)

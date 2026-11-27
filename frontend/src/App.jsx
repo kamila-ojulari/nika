@@ -6,6 +6,7 @@ const CHAT_REQUEST_TIMEOUT_MS = 90_000
 const WAKE_UP_DELAY_MS = 8_000
 const NETWORK_RETRY_DELAY_MS = 5_000
 const CHAT_STORAGE_KEY = 'nika_chat_history'
+const VISITOR_STORAGE_KEY = 'nika_visitor_id'
 const MAX_SAVED_CHATS = 30
 
 const suggestedQuestions = [
@@ -21,6 +22,26 @@ function createConversationId() {
   }
 
   return `lasu-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+function getOrCreateVisitorId() {
+  try {
+    const savedVisitorId = window.localStorage.getItem(VISITOR_STORAGE_KEY)
+    if (savedVisitorId && savedVisitorId.length <= 128) return savedVisitorId
+  } catch {
+    // A visitor ID can still be used for this page session if storage is blocked.
+  }
+
+  const visitorId = typeof globalThis.crypto?.randomUUID === 'function'
+    ? globalThis.crypto.randomUUID()
+    : createConversationId()
+
+  try {
+    window.localStorage.setItem(VISITOR_STORAGE_KEY, visitorId)
+  } catch {
+    // Keep the visitor ID in memory when browser storage is unavailable.
+  }
+  return visitorId
 }
 
 function readChatHistory() {
@@ -60,11 +81,15 @@ function readChatHistory() {
   }
 }
 
-async function fetchChat(message, conversationId, signal) {
+async function fetchChat(message, conversationId, visitorId, signal) {
   const response = await fetch(`${API_URL}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, conversation_id: conversationId }),
+    body: JSON.stringify({
+      message,
+      conversation_id: conversationId,
+      visitor_id: visitorId,
+    }),
     signal,
   })
   let result
@@ -78,6 +103,7 @@ async function fetchChat(message, conversationId, signal) {
 }
 
 function App() {
+  const [visitorId] = useState(getOrCreateVisitorId)
   const [initialHistory] = useState(readChatHistory)
   const [conversations, setConversations] = useState(initialHistory)
   const conversationsRef = useRef(initialHistory)
@@ -156,7 +182,12 @@ function App() {
       let chatResult
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
-          chatResult = await fetchChat(message, activeConversationId, requestController.signal)
+          chatResult = await fetchChat(
+            message,
+            activeConversationId,
+            visitorId,
+            requestController.signal,
+          )
           break
         } catch (error) {
           const isNetworkError = error instanceof TypeError && error.name !== 'AbortError'
