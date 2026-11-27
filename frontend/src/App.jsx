@@ -348,6 +348,13 @@ function App() {
         inert={!sidebarIsVisible}
       >
         <div className="history-panel-heading">
+          <span className="history-logo-frame">
+            <img
+              className="history-logo"
+              src="/lasu-logo/lasu-logo.jpeg"
+              alt="Nika logo"
+            />
+          </span>
           <span className="history-brand">Nika</span>
         </div>
         <button
@@ -445,9 +452,13 @@ function App() {
         <section className="conversation-area" aria-label="Conversation" aria-live="polite">
           {messages.length === 0 ? (
             <div className="empty-conversation">
-              <p className="welcome-title">How can I help you with LASU today?</p>
+              <p className="welcome-title">
+                Hi Prospective, new or existing LASU student, I'm Nika!
+              </p>
               <p className="welcome-caption">
-                Ask about your studies, student services, or life at Lagos State University.
+                Your friendly student companion, here to help you navigate life at Lagos State University.
+                <br />
+                How can I help you today?
               </p>
             </div>
           ) : (
