@@ -950,6 +950,23 @@ button {
     line-height: 1.15;
   }
 
+  .message-composer {
+    min-height: 52px;
+    gap: 8px;
+    padding: 5px 7px 5px 14px;
+  }
+
+  .message-composer textarea {
+    min-height: 36px;
+    padding: 7px 0;
+  }
+
+  .send-button {
+    width: 36px;
+    height: 36px;
+    flex-basis: 36px;
+  }
+
   .message-bubble {
     padding: 10px 12px;
     font-size: 12px;
