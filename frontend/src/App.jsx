@@ -902,7 +902,7 @@ function App() {
             </button>
           </form>
           <p className="composer-note">
-            Nika is an unofficial student assistant and can make mistakes. Please verify important information with official LASU sources.
+            Nika is an unofficial AI student assistant and can make mistakes. Please verify important information with official LASU sources.
           </p>
         </section>
       </main>
