@@ -5,10 +5,14 @@ import multiprocessing
 import re
 import time
 import warnings
-from contextlib import asynccontextmanager
+import asyncio
+from collections import OrderedDict
+from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
 from datetime import date
 from pathlib import Path
+from threading import RLock
+from typing import Literal
 from urllib.parse import urlparse
 
 warnings.filterwarnings(
@@ -27,6 +31,7 @@ from ddgs import DDGS
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from langchain_community.vectorstores import FAISS
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage
@@ -38,6 +43,8 @@ from database import (
     initialize_database,
     load_recent_history,
     record_usage,
+    get_recent_negative_feedback,
+    save_feedback,
     save_successful_turn,
 )
 
@@ -45,9 +52,25 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 logger = logging.getLogger(__name__)
 MAX_HISTORY_MESSAGES = 6
 WEB_SEARCH_TIMEOUT_SECONDS = 10
+MODEL_TIMEOUT_SECONDS = 20
+REQUEST_TIMEOUT_SECONDS = 40
+DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+NEWS_REFRESH_INTERVAL_SECONDS = 20 * 60
+ANSWER_CACHE_TTL_SECONDS = 30 * 60
+ANSWER_CACHE_MAX_ENTRIES = 256
+NEWS_REFRESH_QUERIES = (
+    "LASU latest official announcement",
+    "LASU admission screening official announcement",
+    "LASU resumption academic calendar strike official announcement",
+    "LASU fees registration clearance official announcement",
+)
+NEWS_CACHE_EMPTY_TEXT = "No recent official LASU news is available in the background cache."
+NEWS_SEARCH_UNAVAILABLE_TEXT = "Web search is unavailable right now."
 web_search_deadline = ContextVar("web_search_deadline", default=None)
 web_search_request_active = ContextVar("web_search_request_active", default=False)
 chat_timing_context = ContextVar("chat_timing_context", default=None)
+answer_cache = OrderedDict()
+answer_cache_lock = RLock()
 TIME_SENSITIVE_TERMS = (
     "admission",
     "screening",
@@ -68,7 +91,7 @@ SYSTEM_PROMPT = (
     "Never claim to be an official LASU service or speak on behalf of Lagos State University. "
     "Be helpful and friendly when assisting students with Lagos State University (LASU), Nigeria. "
     "Use prior conversation to understand follow-ups. For LASU facts, search the knowledge base first. "
-    "Answer directly and clearly when evidence is sufficient; explain procedures as steps and mention source filenames when useful. "
+    "Answer directly and clearly when evidence is sufficient; explain procedures as steps. Never show knowledge-base filenames or internal source metadata to students. "
     "If evidence is missing, incomplete, conflicting, or outdated, use web_search. Prefer official LASU sources; qualify non-official sources. "
     "For time-sensitive questions, use current LASU news results before answering. State the announcement date, source, and the category or process it covers. "
     "If current evidence is unavailable or inconclusive, say so and give a useful next step. "
@@ -78,17 +101,64 @@ SYSTEM_PROMPT = (
 )
 
 
-def record_chat_timing(name, duration):
-    timings = chat_timing_context.get()
+def record_chat_timing(name, duration, timings=None):
+    timings = timings if timings is not None else chat_timing_context.get()
     if timings is not None:
         timings.setdefault(name, []).append(duration)
+
+
+def answer_cache_key(question):
+    return question.strip().lower()
+
+
+def get_cached_answer(question, now=None):
+    key = answer_cache_key(question)
+    if not key:
+        return None
+    current_time = time.monotonic() if now is None else now
+    with answer_cache_lock:
+        cached_entry = answer_cache.get(key)
+        if cached_entry is None:
+            return None
+        expires_at, answer = cached_entry
+        if current_time >= expires_at:
+            del answer_cache[key]
+            return None
+        answer_cache.move_to_end(key)
+        return answer
+
+
+def cache_answer(question, answer, now=None):
+    key = answer_cache_key(question)
+    cleaned_answer = clean_text(answer)
+    if not key or not cleaned_answer.strip():
+        return
+    current_time = time.monotonic() if now is None else now
+    with answer_cache_lock:
+        answer_cache[key] = (current_time + ANSWER_CACHE_TTL_SECONDS, cleaned_answer)
+        answer_cache.move_to_end(key)
+        expired_keys = [
+            cached_key
+            for cached_key, (expires_at, _) in answer_cache.items()
+            if current_time >= expires_at
+        ]
+        for cached_key in expired_keys:
+            answer_cache.pop(cached_key, None)
+        while len(answer_cache) > ANSWER_CACHE_MAX_ENTRIES:
+            answer_cache.popitem(last=False)
+
+
+def clear_answer_cache():
+    with answer_cache_lock:
+        answer_cache.clear()
 
 
 class ModelCallTimingHandler(BaseCallbackHandler):
     """Collect model-call durations without reading prompt or response content."""
 
-    def __init__(self):
+    def __init__(self, timings=None):
         self.started_at = {}
+        self.timings = timings
 
     def on_chat_model_start(self, serialized, messages, *, run_id, **kwargs):
         self.started_at[run_id] = time.perf_counter()
@@ -99,7 +169,7 @@ class ModelCallTimingHandler(BaseCallbackHandler):
     def _record_finished_call(self, run_id):
         started_at = self.started_at.pop(run_id, None)
         if started_at is not None:
-            record_chat_timing("model_calls", time.perf_counter() - started_at)
+            record_chat_timing("model_calls", time.perf_counter() - started_at, self.timings)
 
     def on_llm_end(self, response, *, run_id, **kwargs):
         self._record_finished_call(run_id)
@@ -249,13 +319,13 @@ def run_web_search(query, search_type="web", search_client_factory=DDGS):
             web_search_deadline.reset(deadline_token)
 
 
-def timed_web_search(query, search_type="web"):
+def timed_web_search(query, search_type="web", timings=None):
     timing_name = "news_search" if search_type == "news" else "web_search"
     started_at = time.perf_counter()
     try:
         return run_web_search(query, search_type)
     finally:
-        record_chat_timing(timing_name, time.perf_counter() - started_at)
+        record_chat_timing(timing_name, time.perf_counter() - started_at, timings)
 
 
 def _run_web_search_with_deadline(query, search_type, search_client_factory, deadline):
@@ -314,6 +384,56 @@ def _run_web_search_with_deadline(query, search_type, search_client_factory, dea
                 process.close()
 
 
+def refresh_lasu_news_cache(app_instance, search_function=None):
+    """Refresh official LASU news in the background, retaining the last good copy."""
+    search_function = search_function or timed_web_search
+    formatted_results = []
+    successful_searches = 0
+
+    for query in NEWS_REFRESH_QUERIES:
+        result = search_function(query, search_type="news")
+        if result == NEWS_SEARCH_UNAVAILABLE_TEXT:
+            continue
+        successful_searches += 1
+        if result and result != "No relevant web results were found." and result not in formatted_results:
+            formatted_results.append(result)
+
+    if successful_searches == 0:
+        logger.warning("Background LASU news refresh failed; retaining the previous cache.")
+        return False
+
+    app_instance.state.cached_news_text = (
+        "\n\n".join(formatted_results)
+        if formatted_results
+        else "No relevant official LASU news results were found in the latest refresh."
+    )
+    app_instance.state.cached_news_updated_at = time.time()
+    logger.info(
+        "Background LASU news cache refreshed (%d of %d searches returned).",
+        successful_searches,
+        len(NEWS_REFRESH_QUERIES),
+    )
+    return True
+
+
+async def background_lasu_news_refresh(app_instance):
+    """Refresh news on a 20-minute schedule without blocking chat requests."""
+    while True:
+        refresh_started_at = time.monotonic()
+        try:
+            await asyncio.to_thread(refresh_lasu_news_cache, app_instance)
+        except Exception as error:
+            logger.warning(
+                "Background LASU news refresh failed (%s); retaining the previous cache.",
+                type(error).__name__,
+            )
+        wait_seconds = max(
+            0.0,
+            NEWS_REFRESH_INTERVAL_SECONDS - (time.monotonic() - refresh_started_at),
+        )
+        await asyncio.sleep(wait_seconds)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Load Gemini configuration and the existing FAISS index at startup."""
@@ -337,10 +457,23 @@ async def lifespan(app: FastAPI):
     app.state.embeddings = embeddings
     app.state.vectorstore = vectorstore
     retriever = vectorstore.as_retriever(search_kwargs={"k": 4})
+    primary_model_name = "gemini-3.1-flash-lite"
+    fallback_model_name = (
+        os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip()
+        or DEFAULT_FALLBACK_MODEL
+    )
+    if fallback_model_name == primary_model_name:
+        raise ValueError("GEMINI_FALLBACK_MODEL must differ from the primary model.")
     llm = ChatGoogleGenerativeAI(
-        model="gemini-3.1-flash-lite",
+        model=primary_model_name,
         temperature=0.0,
-        timeout=25,
+        timeout=MODEL_TIMEOUT_SECONDS,
+        max_retries=1,
+    )
+    fallback_llm = ChatGoogleGenerativeAI(
+        model=fallback_model_name,
+        temperature=0.0,
+        timeout=MODEL_TIMEOUT_SECONDS,
         max_retries=1,
     )
     prompt = ChatPromptTemplate.from_messages(
@@ -357,8 +490,23 @@ async def lifespan(app: FastAPI):
     )
     app.state.retriever = retriever
     app.state.llm = llm
+    app.state.primary_model_name = primary_model_name
+    app.state.fallback_llm = fallback_llm
+    app.state.fallback_model_name = fallback_model_name
+    app.state.chat_models = [
+        (primary_model_name, llm),
+        (fallback_model_name, fallback_llm),
+    ]
     app.state.chat_prompt = prompt
-    yield
+    app.state.cached_news_text = NEWS_CACHE_EMPTY_TEXT
+    app.state.cached_news_updated_at = None
+    news_refresh_task = asyncio.create_task(background_lasu_news_refresh(app))
+    try:
+        yield
+    finally:
+        news_refresh_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await news_refresh_task
 
 
 app = FastAPI(title="LASU Assistant API", lifespan=lifespan)
@@ -393,8 +541,103 @@ class ChatResponse(BaseModel):
     reply: str
 
 
+class FeedbackRequest(BaseModel):
+    """A student's rating for one assistant response."""
+
+    conversation_id: str = Field(min_length=1, max_length=128)
+    message_id: str = Field(min_length=1, max_length=128)
+    visitor_id: str = Field(min_length=1, max_length=128)
+    rating: Literal["up", "down"]
+    reason: str = Field(default="", max_length=32)
+    question: str | None = Field(default=None, max_length=1000)
+    answer: str | None = Field(default=None, max_length=1000)
+
+
+FEEDBACK_REASONS = {"Incorrect", "Out of date", "Not helpful", "Other"}
+
+
+class AdminKeyAccessLogFilter(logging.Filter):
+    """Redact admin query keys from Uvicorn access-log request lines."""
+
+    def filter(self, record):
+        if record.name == "uvicorn.access":
+            rendered_message = record.getMessage()
+            record.msg = re.sub(
+                r"([?&]key=)[^&\s\"']+",
+                r"\1[redacted]",
+                rendered_message,
+                flags=re.IGNORECASE,
+            )
+            record.args = ()
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(AdminKeyAccessLogFilter())
+
+
+def admin_key_matches(supplied_key, expected_key):
+    return bool(
+        expected_key
+        and supplied_key is not None
+        and hmac.compare_digest(
+            supplied_key.encode("utf-8"),
+            expected_key.encode("utf-8"),
+        )
+    )
+
+
+def require_admin_key(supplied_key):
+    expected_key = os.getenv("ADMIN_KEY")
+    if not admin_key_matches(supplied_key, expected_key):
+        raise HTTPException(status_code=404, detail="Not found")
+
+
 class EmptyAssistantResponseError(RuntimeError):
     """Raised when both model responses contain no usable text."""
+
+
+class RequestDeadlineExceeded(TimeoutError):
+    """Raised when the overall chat request exceeds its time budget."""
+
+
+def check_request_deadline(deadline):
+    if time.monotonic() >= deadline:
+        raise RequestDeadlineExceeded("The chat request exceeded its time limit.")
+
+
+def exception_status_code(error):
+    for attribute in ("status_code", "status", "code"):
+        value = getattr(error, attribute, None)
+        if isinstance(value, int) or (isinstance(value, str) and value.isdigit()):
+            return str(value)
+    response = getattr(error, "response", None)
+    value = getattr(response, "status_code", None)
+    return str(value) if isinstance(value, int) else "unknown"
+
+
+def safe_exception_reason(error, sensitive_messages=()):
+    reason = str(error)
+    for message in sensitive_messages:
+        if isinstance(message, str) and len(message.strip()) >= 4:
+            reason = re.sub(re.escape(message.strip()), "[user content redacted]", reason, flags=re.IGNORECASE)
+    reason = re.sub(r"AIza[0-9A-Za-z_-]*", "[credential redacted]", reason, flags=re.IGNORECASE)
+    reason = re.sub(r"AIza", "[credential redacted]", reason, flags=re.IGNORECASE)
+    return reason[:200]
+
+
+def log_model_failure(error, model_name, sensitive_messages=()):
+    logger.warning(
+        "Gemini model failed (model=%s, exception=%s, status=%s, reason=%s)",
+        model_name,
+        type(error).__name__,
+        exception_status_code(error),
+        safe_exception_reason(error, sensitive_messages),
+    )
+
+
+def is_quota_error(error):
+    error_text = str(error).upper()
+    return "429" in error_text or "RESOURCE_EXHAUSTED" in error_text
 
 
 def log_empty_model_response(response):
@@ -416,17 +659,39 @@ async def health_check() -> dict[str, str]:
 @app.get("/admin/stats")
 def admin_stats(key: str | None = None):
     """Return usage totals only when the configured admin key matches."""
-    expected_key = os.getenv("ADMIN_KEY")
-    if (
-        not expected_key
-        or key is None
-        or not hmac.compare_digest(
-            key.encode("utf-8"),
-            expected_key.encode("utf-8"),
-        )
-    ):
-        raise HTTPException(status_code=404, detail="Not found")
+    require_admin_key(key)
     return get_usage_stats()
+
+
+@app.get("/admin/feedback")
+def admin_feedback(key: str | None = None):
+    """Return recent negative feedback to an authenticated administrator."""
+    require_admin_key(key)
+    return get_recent_negative_feedback(limit=50)
+
+
+@app.post("/feedback")
+def submit_feedback(request: FeedbackRequest):
+    """Save one response rating without logging its text."""
+    if request.reason and request.reason not in FEEDBACK_REASONS:
+        raise HTTPException(status_code=422, detail="Invalid feedback reason")
+    if request.rating == "down" and (
+        request.question is None or request.answer is None
+    ):
+        raise HTTPException(status_code=422, detail="Question and answer are required for down votes")
+
+    result = save_feedback(
+        visitor_id=request.visitor_id,
+        conversation_id=request.conversation_id,
+        message_id=request.message_id,
+        rating=request.rating,
+        reason=request.reason if request.rating == "down" else "",
+        question=request.question if request.rating == "down" else None,
+        answer=request.answer if request.rating == "down" else None,
+    )
+    if result == "rate_limited":
+        raise HTTPException(status_code=429, detail="Feedback limit reached. Try again later.")
+    return {"saved": True}
 
 
 @app.get("/")
@@ -435,33 +700,52 @@ async def welcome() -> dict[str, str]:
     return {"message": "Welcome to the LASU Assistant API!"}
 
 
-def ask(question, user_id, today):
-    stored_history = load_recent_history(user_id, limit=MAX_HISTORY_MESSAGES)
+def usable_history_rows(stored_history):
+    return [
+        (role, content)
+        for role, content in stored_history
+        if role != "ai" or (content or "").strip()
+    ]
+
+
+def history_messages_from_rows(stored_history):
     history = []
-    for role, content in stored_history:
-        if role == "ai" and not (content or "").strip():
-            continue
+    for role, content in usable_history_rows(stored_history):
         history.append(
             HumanMessage(content=content)
             if role == "human"
             else AIMessage(content=content)
         )
+    return history
 
+
+def prepare_chat_request(
+    question,
+    user_id,
+    today,
+    deadline,
+    timings=None,
+    stored_history=None,
+):
+    check_request_deadline(deadline)
+    if stored_history is None:
+        stored_history = load_recent_history(user_id, limit=MAX_HISTORY_MESSAGES)
+    stored_history = usable_history_rows(stored_history)
+    history = history_messages_from_rows(stored_history)
+
+    check_request_deadline(deadline)
     retrieval_started_at = time.perf_counter()
     try:
         documents = app.state.retriever.invoke(question)
     finally:
-        record_chat_timing("retrieval", time.perf_counter() - retrieval_started_at)
+        record_chat_timing("retrieval", time.perf_counter() - retrieval_started_at, timings)
+    check_request_deadline(deadline)
     retrieved_text = format_docs(documents)
 
     news_text = "No current LASU news search was run for this question."
     if needs_current_announcement_search(question):
-        logger.info("Searching current LASU news for a time-sensitive chat question.")
-        current_news = timed_web_search(
-            f"LASU {question} official announcement",
-            search_type="news",
-        )
-        news_text = current_news
+        news_text = getattr(app.state, "cached_news_text", NEWS_CACHE_EMPTY_TEXT)
+        logger.info("Using the background LASU news cache for a time-sensitive question.")
 
     prompt_messages = app.state.chat_prompt.format_messages(
         today=today,
@@ -470,78 +754,326 @@ def ask(question, user_id, today):
         news_text=news_text,
         input=question,
     )
-    answer = ""
-    for _ in range(2):
-        response = app.state.llm.invoke(
-            prompt_messages,
-            config={"callbacks": [ModelCallTimingHandler()]},
-        )
-        answer = clean_text(response.content)
-        if answer.strip():
-            break
-        log_empty_model_response(response)
+    check_request_deadline(deadline)
+    return history, prompt_messages
 
-    if not answer.strip():
-        raise EmptyAssistantResponseError("The model returned an empty answer twice.")
 
+def generate_answer(prompt_messages, question, history, deadline, timings=None):
+    sensitive_messages = [question] + [message.content for message in history]
+    last_error = None
+    for model_name, model in app.state.chat_models:
+        check_request_deadline(deadline)
+        try:
+            response = model.invoke(
+                prompt_messages,
+                config={"callbacks": [ModelCallTimingHandler(timings)]},
+            )
+            answer = clean_text(response.content)
+            if not answer.strip():
+                log_empty_model_response(response)
+                raise EmptyAssistantResponseError("The model returned an empty answer.")
+            check_request_deadline(deadline)
+            logger.info("Chat answered by Gemini model %s.", model_name)
+            return answer
+        except RequestDeadlineExceeded:
+            raise
+        except Exception as error:
+            log_model_failure(error, model_name, sensitive_messages)
+            last_error = error
+
+    if last_error is not None:
+        raise last_error
+    raise EmptyAssistantResponseError("No Gemini model returned an answer.")
+
+
+def ask(question, user_id, today, deadline, timings=None):
+    stored_history = usable_history_rows(
+        load_recent_history(user_id, limit=MAX_HISTORY_MESSAGES)
+    )
+    cacheable = not stored_history
+    if cacheable:
+        cached_answer = get_cached_answer(question)
+        if cached_answer is not None:
+            check_request_deadline(deadline)
+            logger.info("Answer cache hit for a new conversation.")
+            save_successful_turn(user_id, question, cached_answer)
+            return cached_answer
+
+    history, prompt_messages = prepare_chat_request(
+        question,
+        user_id,
+        today,
+        deadline,
+        timings,
+        stored_history=stored_history,
+    )
+    answer = generate_answer(prompt_messages, question, history, deadline, timings)
+    check_request_deadline(deadline)
     save_successful_turn(user_id, question, answer)
+    if cacheable:
+        cache_answer(question, answer)
     return answer
 
 
-@app.post("/chat", response_model=ChatResponse)
-def chat(request: ChatRequest) -> ChatResponse:
-    """Send a message to the LASU agent and return its answer."""
-    request_started_at = time.perf_counter()
-    timings = {
-        "retrieval": [],
-        "news_search": [],
-        "web_search": [],
-        "model_calls": [],
-    }
-    timing_token = chat_timing_context.set(timings)
-    today = date.today().strftime("%d %B %Y")
-    active_token = web_search_request_active.set(True)
-    deadline_token = web_search_deadline.set(None)
+def new_chat_timings():
+    return {"retrieval": [], "news_search": [], "web_search": [], "model_calls": []}
+
+
+def log_chat_timings(timings, request_started_at):
+    logger.info(
+        "Chat timings: retrieval=%s, news_search=%s, web_search=%s, "
+        "model_calls=%s, total=%.3fs",
+        format_timing_values(timings["retrieval"]),
+        format_timing_values(timings["news_search"]),
+        format_timing_values(timings["web_search"]),
+        format_timing_values(timings["model_calls"]),
+        time.perf_counter() - request_started_at,
+    )
+
+
+def record_successful_usage(request, request_started_at):
     try:
-        try:
-            answer = ask(request.message, request.conversation_id, today)
-            response_time_seconds = time.perf_counter() - request_started_at
-            try:
-                record_usage(
-                    request.visitor_id,
-                    request.conversation_id,
-                    response_time_seconds,
-                )
-            except Exception as error:
-                # Keep a successful answer available if analytics storage fails.
-                logger.error("Usage record failed (%s).", type(error).__name__)
-        except Exception as error:
-            # Error messages can contain user input or credentials; log only the type.
-            logger.error("LASU agent request failed (%s).", type(error).__name__)
-            error_text = str(error).upper()
-            quota_exhausted = "429" in error_text or "RESOURCE_EXHAUSTED" in error_text
-            raise HTTPException(
-                status_code=503 if quota_exhausted else 500,
-                detail=(
-                    "The assistant is very busy right now. Please try again later."
-                    if quota_exhausted
-                    else "Something went wrong. Please try again."
-                ),
-            ) from error
-        return ChatResponse(reply=answer)
-    finally:
-        logger.info(
-            "Chat timings: retrieval=%s, news_search=%s, web_search=%s, "
-            "model_calls=%s, total=%.3fs",
-            format_timing_values(timings["retrieval"]),
-            format_timing_values(timings["news_search"]),
-            format_timing_values(timings["web_search"]),
-            format_timing_values(timings["model_calls"]),
+        record_usage(
+            request.visitor_id,
+            request.conversation_id,
             time.perf_counter() - request_started_at,
         )
-        web_search_deadline.reset(deadline_token)
-        web_search_request_active.reset(active_token)
-        chat_timing_context.reset(timing_token)
+    except Exception as error:
+        logger.error("Usage record failed (%s).", type(error).__name__)
+
+
+def chat_http_exception(error):
+    if isinstance(error, RequestDeadlineExceeded):
+        return HTTPException(
+            status_code=503,
+            detail="The assistant is taking too long. Please try again.",
+        )
+    if is_quota_error(error):
+        return HTTPException(
+            status_code=503,
+            detail="The assistant is very busy right now. Please try again later.",
+        )
+    return HTTPException(status_code=500, detail="Something went wrong. Please try again.")
+
+
+def set_chat_timing_context(timings):
+    return chat_timing_context.set(timings)
+
+
+def reset_chat_timing_context(token):
+    chat_timing_context.reset(token)
+
+
+@app.post("/chat", response_model=ChatResponse)
+async def chat(request: ChatRequest) -> ChatResponse:
+    """Send a message through the single-call RAG pipeline."""
+    request_started_at = time.perf_counter()
+    deadline = time.monotonic() + REQUEST_TIMEOUT_SECONDS
+    timings = new_chat_timings()
+    timing_token = set_chat_timing_context(timings)
+    try:
+        try:
+            answer = await asyncio.wait_for(
+                asyncio.to_thread(
+                    ask,
+                    request.message,
+                    request.conversation_id,
+                    date.today().strftime("%d %B %Y"),
+                    deadline,
+                    timings,
+                ),
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
+            record_successful_usage(request, request_started_at)
+            return ChatResponse(reply=answer)
+        except asyncio.TimeoutError as error:
+            logger.warning("Chat request exceeded the 40-second response deadline.")
+            raise HTTPException(
+                status_code=503,
+                detail="The assistant is taking too long. Please try again.",
+            ) from error
+        except Exception as error:
+            if isinstance(error, HTTPException):
+                raise
+            log_model_failure(error, "request pipeline", [request.message])
+            raise chat_http_exception(error) from error
+    finally:
+        log_chat_timings(timings, request_started_at)
+        reset_chat_timing_context(timing_token)
+
+
+def first_stream_text(model, prompt_messages, timings):
+    iterator = iter(
+        model.stream(
+            prompt_messages,
+            config={"callbacks": [ModelCallTimingHandler(timings)]},
+        )
+    )
+    for chunk in iterator:
+        text = clean_text(getattr(chunk, "content", chunk))
+        if text.strip():
+            return iterator, text
+    raise EmptyAssistantResponseError("The model stream returned no text.")
+
+
+def next_stream_text(iterator):
+    try:
+        chunk = next(iterator)
+    except StopIteration:
+        return None
+    return clean_text(getattr(chunk, "content", chunk))
+
+
+@app.post("/chat/stream")
+async def chat_stream(request: ChatRequest):
+    """Stream the single-call RAG response after confirming its first text chunk."""
+    request_started_at = time.perf_counter()
+    deadline = time.monotonic() + REQUEST_TIMEOUT_SECONDS
+    timings = new_chat_timings()
+    sensitive_messages = [request.message]
+
+    try:
+        stored_history = usable_history_rows(
+            await asyncio.wait_for(
+                asyncio.to_thread(
+                    load_recent_history,
+                    request.conversation_id,
+                    limit=MAX_HISTORY_MESSAGES,
+                ),
+                timeout=max(0.0, deadline - time.monotonic()),
+            )
+        )
+        cacheable = not stored_history
+        cached_answer = get_cached_answer(request.message) if cacheable else None
+        if cached_answer is not None:
+            history = []
+            prompt_messages = None
+            selected_model_name = "answer-cache"
+            selected_iterator = None
+            first_text = cached_answer
+            logger.info("Answer cache hit for a new conversation.")
+        else:
+            history, prompt_messages = await asyncio.wait_for(
+                asyncio.to_thread(
+                    prepare_chat_request,
+                    request.message,
+                    request.conversation_id,
+                    date.today().strftime("%d %B %Y"),
+                    deadline,
+                    timings,
+                    stored_history,
+                ),
+                timeout=max(0.0, deadline - time.monotonic()),
+            )
+            selected_model_name = None
+            selected_iterator = None
+            first_text = None
+
+        sensitive_messages.extend(message.content for message in history)
+        check_request_deadline(deadline)
+
+        last_error = None
+        if first_text is None:
+            for model_name, model in app.state.chat_models:
+                check_request_deadline(deadline)
+                try:
+                    selected_iterator, first_text = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            first_stream_text,
+                            model,
+                            prompt_messages,
+                            timings,
+                        ),
+                        timeout=max(0.0, deadline - time.monotonic()),
+                    )
+                    selected_model_name = model_name
+                    break
+                except asyncio.TimeoutError as error:
+                    last_error = RequestDeadlineExceeded(
+                        "The chat request exceeded its time limit."
+                    )
+                    log_model_failure(last_error, model_name, sensitive_messages)
+                    raise last_error from error
+                except Exception as error:
+                    log_model_failure(error, model_name, sensitive_messages)
+                    last_error = error
+
+        if first_text is None or (selected_iterator is None and not cacheable):
+            if last_error is not None:
+                raise last_error
+            raise EmptyAssistantResponseError("No Gemini model returned a stream.")
+
+        if selected_model_name != "answer-cache":
+            logger.info("Chat stream answered by Gemini model %s.", selected_model_name)
+
+    except asyncio.TimeoutError as error:
+        logger.warning("Chat request exceeded the 40-second response deadline.")
+        log_model_failure(
+            RequestDeadlineExceeded("The chat request exceeded its time limit."),
+            "request pipeline",
+            sensitive_messages,
+        )
+        log_chat_timings(timings, request_started_at)
+        raise HTTPException(
+            status_code=503,
+            detail="The assistant is taking too long. Please try again.",
+        ) from error
+    except Exception as error:
+        log_model_failure(error, "request pipeline", sensitive_messages)
+        log_chat_timings(timings, request_started_at)
+        raise chat_http_exception(error) from error
+
+    async def response_chunks():
+        answer_parts = [first_text]
+        try:
+            yield first_text
+            if selected_iterator is not None:
+                while True:
+                    check_request_deadline(deadline)
+                    next_text = await asyncio.wait_for(
+                        asyncio.to_thread(next_stream_text, selected_iterator),
+                        timeout=max(0.0, deadline - time.monotonic()),
+                    )
+                    if next_text is None:
+                        break
+                    if next_text:
+                        answer_parts.append(next_text)
+                        yield next_text
+
+            answer = "".join(answer_parts)
+            if not answer.strip():
+                raise EmptyAssistantResponseError("The model stream returned no text.")
+            check_request_deadline(deadline)
+            await asyncio.to_thread(
+                save_successful_turn,
+                request.conversation_id,
+                request.message,
+                answer,
+            )
+            if cacheable:
+                cache_answer(request.message, answer)
+            try:
+                await asyncio.to_thread(record_successful_usage, request, request_started_at)
+            except Exception as error:
+                logger.error("Usage record failed (%s).", type(error).__name__)
+        except asyncio.TimeoutError:
+            error = RequestDeadlineExceeded("The chat request exceeded its time limit.")
+            log_model_failure(error, selected_model_name, sensitive_messages)
+            yield "[[ERROR]]"
+        except Exception as error:
+            log_model_failure(error, selected_model_name, sensitive_messages)
+            yield "[[ERROR]]"
+        finally:
+            log_chat_timings(timings, request_started_at)
+
+    return StreamingResponse(
+        response_chunks(),
+        media_type="text/plain",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 if __name__ == "__main__":
