@@ -878,69 +878,82 @@ button {
   }
 
   .empty-conversation {
-    padding: 26px 4px 32px;
+    padding: 18px 4px 22px;
   }
 
   .welcome-title {
     max-width: 100%;
-    font-size: clamp(21px, 5.4vw, 28px);
+    font-size: clamp(19px, 5vw, 24px);
+    line-height: 1.18;
   }
 
   .welcome-caption {
     max-width: 100%;
-    font-size: 14px;
+    font-size: 13px;
+    line-height: 1.45;
   }
 
   .welcome-question {
-    font-size: 15px;
+    margin-top: 9px;
+    font-size: 14px;
   }
 
   .composer-area {
-    padding: 12px 0 max(16px, env(safe-area-inset-bottom));
+    padding: 8px 0 calc(2px + env(safe-area-inset-bottom));
   }
 
   .suggestions {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: clamp(4px, 1vw, 8px);
-    overflow: visible;
-    margin: 0 auto 14px;
-    padding: 2px 0;
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    margin: 0 auto 8px;
+    padding: 2px 2px 5px;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
   }
 
   .suggestion-button {
-    width: 100%;
-    min-height: 54px;
-    flex: initial;
-    flex-direction: column;
+    width: auto;
+    min-height: 34px;
+    flex: 0 0 auto;
+    flex-direction: row;
     justify-content: center;
-    gap: 3px;
-    padding: 3px 2px;
-    font-size: clamp(8px, 2.6vw, 10px);
-    line-height: 1.1;
-    white-space: normal;
+    gap: 6px;
+    padding: 0 11px;
+    border-radius: 999px;
+    font-size: 10px;
+    line-height: 1.2;
+    white-space: nowrap;
   }
 
   .suggestion-icon-shell {
-    width: clamp(18px, 5vw, 23px);
-    height: clamp(18px, 5vw, 23px);
-    flex-basis: clamp(18px, 5vw, 23px);
+    width: 20px;
+    height: 20px;
+    flex-basis: 20px;
   }
 
   .suggestion-icon {
-    width: clamp(14px, 4vw, 18px);
-    height: clamp(14px, 4vw, 18px);
+    width: 14px;
+    height: 14px;
   }
 
   .suggestion-label {
-    overflow-wrap: anywhere;
+    white-space: nowrap;
   }
 
   .composer-note {
     max-width: 360px;
-    margin-top: 6px;
+    margin-top: 3px;
     padding: 0 4px;
-    font-size: 11px;
+    font-size: 9px;
+    line-height: 1.15;
+  }
+
+  .message-bubble {
+    padding: 10px 12px;
+    font-size: 12px;
+    line-height: 1.4;
   }
 }
 
