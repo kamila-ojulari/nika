@@ -5,10 +5,10 @@ const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
 const CHAT_REQUEST_TIMEOUT_MS = 90_000
 const STATUS_STAGES = [
   { afterMs: 0, text: 'Nika is typing' },
-  { afterMs: 3_000, text: 'Looking through LASU information' },
-  { afterMs: 8_000, text: 'Still working on your answer' },
+  { afterMs: 6_000, text: 'Looking through LASU information' },
+  { afterMs: 10_000, text: 'Still working on your answer' },
   {
-    afterMs: 20_000,
+    afterMs: 25_000,
     text: 'Nika is taking longer than usual. This can happen when the server wakes up, so please wait a little',
   },
 ]
