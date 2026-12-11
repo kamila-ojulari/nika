@@ -1,58 +1,74 @@
-# LASU Assistant backend
+#Nika 
+##an unofficial AI assistant for Lasu students
 
-## Setup
+Nika is a chatbot that answers students' questions about Lagos State University (LASU): admission, fees, clearance, campus life and recent announcements.
 
-Use Python 3.10 or newer. From the project folder, create and activate a virtual environment, then install the pinned dependencies:
+Live demo: https://nika.com.ng
 
-```bash
+##What it does
+- Answers questions using real Lasu information, not guesses(RAG).
+- Looks up recent LASU news so answers about announcements stay current.
+- when it isn't sure, it says so and points you to the official LASU website.
+- Streams replies so answers start appearing quickly.
+- Keeps chat history on your own device(browser storage), with no sign-up needed.
+- Lets users rate answers with thumbs up/down.
+
+##How it works
+1. Knowledge base: LASU information is written as Markdown, split into chunks, emdedded with Gemini embeddings and stored in a FAISS vector index.
+2. Per question: the backend retrieves the 4 most relevant chunks, adds recent LASU news (searched with DDGs and acahed in the background), and makes one call to Gemini.
+3. Streaming: the answer is streamed to the React frontend as it is generated.
+4. Reliability: request timeouts, a fallback model, friendly error messages and caching keep it responsive on free-tier hosting.
+
+##Tech Stack
+- AI: Langchain, Google Gemini (chat + embeddings)
+- Rtrieval: FAISS, RecursiveCharacterTextSplitter
+- News search: DDGS (DuckDuckGo)
+- Backend: FastAPI, SQLAlchemy, SQLite
+- Frontend: React(vite), react-markdown
+- Hosting: Render(backend web service + static site)
+
+##Run it Locally
+###Requirements
+- Python 3.10+ and Node.js 18+
+- A Google Gemini API key
+
+##Backend
+git clone https://github.com/kamila-ojulari/nika.git
+cd lasu_assistant
 python -m venv .venv
-```
-
-Windows PowerShell:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
+# Windows:.venv\\Scripts\activate  macOS/Linux:source.venv/bin/activate
 pip install -r requirements.txt
-```
 
-Provide `GOOGLE_API_KEY` or `GEMINI_API_KEY` through the local `.env` file or your host's secret environment-variable settings. Never commit real keys.
-
-## Environment variables
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `HOST` | `127.0.0.1` | Server bind address. Set to `0.0.0.0` on a deployment host. |
-| `PORT` | `8000` | Server port. The app reads the host-provided `PORT`. |
-| `FRONTEND_ORIGIN` | empty | Comma-separated frontend origins allowed by CORS. `http://localhost:5173` is also always allowed for local development. Do not use `*`. |
-| `DATABASE_PATH` | `lasu_chat_history.sqlite3` in the project folder | SQLite database file. A relative value is resolved from this project folder; missing parent folders are created. |
-| `GOOGLE_API_KEY` or `GEMINI_API_KEY` | none | Required for Gemini embeddings and answers. Keep the value secret. |
-
-Example `FRONTEND_ORIGIN` value: `https://assistant.example.edu,https://www.example.edu`.
-
-## Rebuild the FAISS index
-
-Put Markdown documents under `knowledge_base/knowledge_base`, set a Gemini key as described above, and run:
-
-```bash
+Create a .env file (see .env.example) with your own keys, then build the vector index and start the server:
 python build_faiss_index.py
-```
+uvicorn main:app --reload
 
-The script finds the knowledge-base and `faiss_index` folders relative to its own file, so it can be launched from any working directory. It uses Gemini to create embeddings and saves the rebuilt index in the project’s `faiss_index` folder; rebuilding may use API quota and replaces the index there.
+The API runs at http://127.0.0.1:8000 (health check:/health)
 
-## Run locally
+##Frontend 
+cd frontend
+npm install
+npm run dev
 
-From the project folder, activate the virtual environment and run:
+Open the address Vite prints (usually http://localhost:5173)
 
-```bash
-python main.py
-```
+##Environment Variables
+- GOOGLE_API_KEY: your Gemini API key
+- FRONTEND_ORIGIN: Allowed frontend address for CORS, comma seperated
+- ADMIN_KEY: Secret key for the private usage-stats endpoint
+- VITE_API_URL: (Frontend) address of the backend API
 
-Local defaults bind the API to `http://127.0.0.1:8000`. Check `http://127.0.0.1:8000/health` for `{"status":"ok"}`.
+##Privacy
+- Chat history is stored in your browser, not on the server.
+- Usage statistics store only a timestamp, an anonymous visitor ID and response time, never message text.
+- Feedback text is stored only for thumbs-down ratings.
+- Messages are sent to Google's Gemini API to generate answers. Don't share personal or sensitive information in the chat.
 
-## Run on a deployment host
+##Limitations
+- Nika can be wrong or out of date. It answers from the information in its knowledge base plus recent news results.
+- Hosted on free tiers, so the first request after a quiet period can be slow .
+- Stats and feedback are stored on an ephemeral disk and reset when the server restarts.
+- A formal evaluation of answer quality (for example with Ragas) is planned but not done yet.
 
-Set `HOST` to `0.0.0.0`, let the host provide `PORT`, set `FRONTEND_ORIGIN` to the deployed frontend origin(s), and configure the Gemini key as a secret. Use this start command:
-
-```bash
-python main.py
-```
+##Author
+Built by Kamila NIniola Ojulari, a student at Lagos State University.
