@@ -1,6 +1,7 @@
 import os
 import logging
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from pydantic import ValidationError
@@ -13,6 +14,8 @@ import main
 
 class FeedbackTests(unittest.TestCase):
     def setUp(self):
+        self.env_patch = patch.dict(os.environ, {"STATS_DATABASE_URL": ""})
+        self.env_patch.start()
         self.engine = create_engine(
             "sqlite://",
             connect_args={"check_same_thread": False},
@@ -20,10 +23,14 @@ class FeedbackTests(unittest.TestCase):
         )
         self.engine_patch = patch.object(database, "engine", self.engine)
         self.engine_patch.start()
+        self.stats_engine_patch = patch.object(database, "stats_engine", self.engine)
+        self.stats_engine_patch.start()
         database.initialize_database()
 
     def tearDown(self):
+        self.stats_engine_patch.stop()
         self.engine_patch.stop()
+        self.env_patch.stop()
         self.engine.dispose()
 
     def test_feedback_request_validates_rating_and_text_lengths(self):
@@ -137,7 +144,7 @@ class FeedbackTests(unittest.TestCase):
             "duplicate",
         )
 
-        for index in range(29):
+        for index in range(30):
             self.assertEqual(
                 database.save_feedback("limited", "conversation", f"message-{index}", "up"),
                 "saved",
@@ -146,6 +153,61 @@ class FeedbackTests(unittest.TestCase):
             database.save_feedback("limited", "conversation", "message-30", "up"),
             "rate_limited",
         )
+
+    def test_stats_include_lagos_daily_metrics_and_feedback_totals(self):
+        now = datetime.now(timezone.utc)
+        with database.Session(self.engine) as session, session.begin():
+            session.add_all(
+                [
+                    database.UsageRecord(
+                        timestamp=now - timedelta(days=40),
+                        visitor_id="returning",
+                        conversation_id="old-chat",
+                        response_time_seconds=4.0,
+                    ),
+                    database.UsageRecord(
+                        timestamp=now - timedelta(minutes=2),
+                        visitor_id="returning",
+                        conversation_id="today-chat-1",
+                        response_time_seconds=2.0,
+                    ),
+                    database.UsageRecord(
+                        timestamp=now - timedelta(minutes=1),
+                        visitor_id="new-visitor",
+                        conversation_id="today-chat-2",
+                        response_time_seconds=3.0,
+                    ),
+                ]
+            )
+
+        database.save_feedback("returning", "today-chat-1", "message-up", "up")
+        database.save_feedback(
+            "new-visitor", "today-chat-2", "message-down", "down",
+            reason="Incorrect", question="Question", answer="Answer",
+        )
+        stats = database.get_usage_stats()
+        today = stats["daily"]["items"][-1]
+
+        self.assertEqual(stats["questions"]["total"], 3)
+        self.assertEqual(stats["unique_visitors"]["total"], 2)
+        self.assertEqual(today["questions"], 2)
+        self.assertEqual(today["active_visitors"], 2)
+        self.assertEqual(today["new_visitors"], 1)
+        self.assertEqual(stats["thumbs_up_total"], 1)
+        self.assertEqual(stats["thumbs_down_total"], 1)
+
+    def test_usage_storage_failure_is_logged_and_swallowed(self):
+        request = main.ChatRequest(
+            message="test question",
+            conversation_id="conversation",
+            visitor_id="visitor",
+        )
+        with patch.object(main, "record_usage", side_effect=RuntimeError("database unavailable")):
+            with self.assertLogs(main.logger, level="WARNING") as captured:
+                main.record_successful_usage(request, 1.25)
+
+        self.assertIn("Usage record failed", captured.output[0])
+        self.assertNotIn("test question", captured.output[0])
 
     def test_admin_endpoints_use_same_key_check(self):
         with patch.dict(os.environ, {"ADMIN_KEY": "test-admin-key"}):

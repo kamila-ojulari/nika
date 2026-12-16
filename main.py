@@ -29,7 +29,7 @@ warnings.filterwarnings(
 import uvicorn
 from ddgs import DDGS
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from langchain_community.vectorstores import FAISS
@@ -831,15 +831,15 @@ def log_chat_timings(timings, request_started_at):
     )
 
 
-def record_successful_usage(request, request_started_at):
+def record_successful_usage(request, response_time_seconds):
     try:
         record_usage(
             request.visitor_id,
             request.conversation_id,
-            time.perf_counter() - request_started_at,
+            response_time_seconds,
         )
     except Exception as error:
-        logger.error("Usage record failed (%s).", type(error).__name__)
+        logger.warning("Usage record failed (%s); continuing without stats.", type(error).__name__)
 
 
 def chat_http_exception(error):
@@ -865,7 +865,7 @@ def reset_chat_timing_context(token):
 
 
 @app.post("/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest) -> ChatResponse:
+async def chat(request: ChatRequest, background_tasks: BackgroundTasks) -> ChatResponse:
     """Send a message through the single-call RAG pipeline."""
     request_started_at = time.perf_counter()
     deadline = time.monotonic() + REQUEST_TIMEOUT_SECONDS
@@ -884,7 +884,11 @@ async def chat(request: ChatRequest) -> ChatResponse:
                 ),
                 timeout=REQUEST_TIMEOUT_SECONDS,
             )
-            record_successful_usage(request, request_started_at)
+            background_tasks.add_task(
+                record_successful_usage,
+                request,
+                time.perf_counter() - request_started_at,
+            )
             return ChatResponse(reply=answer)
         except asyncio.TimeoutError as error:
             logger.warning("Chat request exceeded the 40-second response deadline.")
@@ -925,7 +929,7 @@ def next_stream_text(iterator):
 
 
 @app.post("/chat/stream")
-async def chat_stream(request: ChatRequest):
+async def chat_stream(request: ChatRequest, background_tasks: BackgroundTasks):
     """Stream the single-call RAG response after confirming its first text chunk."""
     request_started_at = time.perf_counter()
     deadline = time.monotonic() + REQUEST_TIMEOUT_SECONDS
@@ -1052,10 +1056,11 @@ async def chat_stream(request: ChatRequest):
             )
             if cacheable:
                 cache_answer(request.message, answer)
-            try:
-                await asyncio.to_thread(record_successful_usage, request, request_started_at)
-            except Exception as error:
-                logger.error("Usage record failed (%s).", type(error).__name__)
+            background_tasks.add_task(
+                record_successful_usage,
+                request,
+                time.perf_counter() - request_started_at,
+            )
         except asyncio.TimeoutError:
             error = RequestDeadlineExceeded("The chat request exceeded its time limit.")
             log_model_failure(error, selected_model_name, sensitive_messages)
@@ -1069,6 +1074,7 @@ async def chat_stream(request: ChatRequest):
     return StreamingResponse(
         response_chunks(),
         media_type="text/plain",
+        background=background_tasks,
         headers={
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",

@@ -10,3 +10,4 @@ ddgs==9.16.0
 python-dotenv==1.2.4
 pydantic==2.13.5
 sqlalchemy==2.1.4
+psycopg2-binary>=2.9.11

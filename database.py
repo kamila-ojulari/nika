@@ -1,6 +1,7 @@
 
 
 import os
+import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -10,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+logger = logging.getLogger(__name__)
 configured_database_path = Path(
     os.getenv("DATABASE_PATH", str(PROJECT_ROOT / "lasu_chat_history.sqlite3"))
 ).expanduser()
@@ -31,6 +33,48 @@ engine = create_engine(
     f"sqlite:///{DATABASE_PATH.as_posix()}",
     connect_args={"check_same_thread": False},
 )
+stats_engine = engine
+_configured_stats_url = None
+
+
+def configure_stats_engine() -> None:
+    """Use Postgres for usage and feedback when configured, otherwise SQLite."""
+    global stats_engine, _configured_stats_url
+    stats_url = os.getenv("STATS_DATABASE_URL", "").strip()
+    if not stats_url:
+        previous_engine = stats_engine
+        stats_engine = engine
+        _configured_stats_url = None
+        if previous_engine is not None and previous_engine is not engine:
+            previous_engine.dispose()
+        return
+    if stats_url.startswith("postgres://"):
+        stats_url = "postgresql://" + stats_url[len("postgres://"):]
+    if stats_url == _configured_stats_url and stats_engine is not engine:
+        return
+
+    try:
+        new_engine = create_engine(
+            stats_url,
+            pool_pre_ping=True,
+            pool_recycle=300,
+            pool_timeout=10,
+            connect_args={"connect_timeout": 10},
+        )
+    except Exception as error:
+        stats_engine = None
+        _configured_stats_url = stats_url
+        logger.warning(
+            "Stats database setup failed (%s); chat will continue without stats storage.",
+            type(error).__name__,
+        )
+        return
+
+    previous_engine = stats_engine
+    stats_engine = new_engine
+    _configured_stats_url = stats_url
+    if previous_engine is not engine and previous_engine is not new_engine:
+        previous_engine.dispose()
 
 
 class Base(DeclarativeBase):
@@ -88,8 +132,19 @@ class FeedbackRecord(Base):
 
 
 def initialize_database() -> None:
-    """Create the application tables if they do not already exist."""
-    Base.metadata.create_all(engine)
+    """Create chat storage locally and stats tables in the configured database."""
+    configure_stats_engine()
+    ChatMessage.__table__.create(engine, checkfirst=True)
+    if stats_engine is None:
+        return
+    try:
+        UsageRecord.__table__.create(stats_engine, checkfirst=True)
+        FeedbackRecord.__table__.create(stats_engine, checkfirst=True)
+    except Exception as error:
+        logger.warning(
+            "Stats database table setup failed (%s); chat will continue without stats storage.",
+            type(error).__name__,
+        )
 
 
 def save_feedback(
@@ -110,7 +165,7 @@ def save_feedback(
         FeedbackRecord.message_id == message_id,
     )
 
-    with Session(engine) as session:
+    with Session(stats_engine) as session:
         duplicate = session.scalar(
             select(FeedbackRecord.id).where(*identity_filter)
         )
@@ -149,7 +204,7 @@ def save_feedback(
 
 def get_recent_negative_feedback(limit: int = 50) -> list[dict[str, str | None]]:
     """Return recent negative feedback without visitor or conversation IDs."""
-    with Session(engine) as session:
+    with Session(stats_engine) as session:
         rows = session.scalars(
             select(FeedbackRecord)
             .where(FeedbackRecord.rating == "down")
@@ -220,7 +275,7 @@ def record_usage(
     response_time_seconds: float,
 ) -> None:
     """Store metadata about a successful answer without storing its text."""
-    with Session(engine) as session, session.begin():
+    with Session(stats_engine) as session, session.begin():
         session.add(
             UsageRecord(
                 visitor_id=visitor_id,
@@ -242,30 +297,23 @@ def get_usage_stats() -> dict[str, object]:
     )
     start_last_seven_days_lagos = now_lagos - timedelta(days=7)
 
-    # SQLite stores DateTime values without the timezone offset, so compare using
-    # naive UTC boundaries against the UTC timestamps written by record_usage.
-    now_utc_naive = now_utc.replace(tzinfo=None)
-    start_today_utc = start_today_lagos.astimezone(timezone.utc).replace(tzinfo=None)
-    start_last_seven_days_utc = (
-        start_last_seven_days_lagos
-        .astimezone(timezone.utc)
-        .replace(tzinfo=None)
-    )
-    feedback_last_seven_days_utc = (
-        (now_utc - timedelta(days=7)).replace(tzinfo=None)
-    )
+    start_daily_lagos = start_today_lagos - timedelta(days=29)
+    start_daily_utc = start_daily_lagos.astimezone(timezone.utc)
+    start_today_utc = start_today_lagos.astimezone(timezone.utc)
+    start_last_seven_days_utc = start_last_seven_days_lagos.astimezone(timezone.utc)
+    feedback_last_seven_days_utc = now_utc - timedelta(days=7)
 
-    with Session(engine) as session:
+    with Session(stats_engine) as session:
         questions_today = session.scalar(
             select(func.count(UsageRecord.timestamp)).where(
                 UsageRecord.timestamp >= start_today_utc,
-                UsageRecord.timestamp <= now_utc_naive,
+                UsageRecord.timestamp <= now_utc,
             )
         ) or 0
         questions_last_7_days = session.scalar(
             select(func.count(UsageRecord.timestamp)).where(
                 UsageRecord.timestamp >= start_last_seven_days_utc,
-                UsageRecord.timestamp <= now_utc_naive,
+                UsageRecord.timestamp <= now_utc,
             )
         ) or 0
         questions_total = session.scalar(
@@ -275,13 +323,13 @@ def get_usage_stats() -> dict[str, object]:
         visitors_today = session.scalar(
             select(func.count(func.distinct(UsageRecord.visitor_id))).where(
                 UsageRecord.timestamp >= start_today_utc,
-                UsageRecord.timestamp <= now_utc_naive,
+                UsageRecord.timestamp <= now_utc,
             )
         ) or 0
         visitors_last_7_days = session.scalar(
             select(func.count(func.distinct(UsageRecord.visitor_id))).where(
                 UsageRecord.timestamp >= start_last_seven_days_utc,
-                UsageRecord.timestamp <= now_utc_naive,
+                UsageRecord.timestamp <= now_utc,
             )
         ) or 0
         visitors_total = session.scalar(
@@ -303,16 +351,59 @@ def get_usage_stats() -> dict[str, object]:
             select(func.count(FeedbackRecord.id)).where(
                 FeedbackRecord.rating == "up",
                 FeedbackRecord.timestamp >= feedback_last_seven_days_utc,
-                FeedbackRecord.timestamp <= now_utc_naive,
+                FeedbackRecord.timestamp <= now_utc,
             )
         ) or 0
         thumbs_down_last_7_days = session.scalar(
             select(func.count(FeedbackRecord.id)).where(
                 FeedbackRecord.rating == "down",
                 FeedbackRecord.timestamp >= feedback_last_seven_days_utc,
-                FeedbackRecord.timestamp <= now_utc_naive,
+                FeedbackRecord.timestamp <= now_utc,
             )
         ) or 0
+        recent_usage = session.execute(
+            select(UsageRecord.timestamp, UsageRecord.visitor_id).where(
+                UsageRecord.timestamp >= start_daily_utc,
+                UsageRecord.timestamp <= now_utc,
+            )
+        ).all()
+        first_visits = session.execute(
+            select(UsageRecord.visitor_id, func.min(UsageRecord.timestamp)).group_by(
+                UsageRecord.visitor_id
+            )
+        ).all()
+
+    daily = {}
+    for day_offset in range(30):
+        day = (start_today_lagos - timedelta(days=29 - day_offset)).date().isoformat()
+        daily[day] = {"questions": 0, "active_visitors": set(), "new_visitors": 0}
+
+    for timestamp, visitor_id in recent_usage:
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
+        day = timestamp.astimezone(LAGOS_TIMEZONE).date().isoformat()
+        if day in daily:
+            daily[day]["questions"] += 1
+            daily[day]["active_visitors"].add(visitor_id)
+
+    for visitor_id, timestamp in first_visits:
+        if timestamp is None:
+            continue
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
+        day = timestamp.astimezone(LAGOS_TIMEZONE).date().isoformat()
+        if day in daily:
+            daily[day]["new_visitors"] += 1
+
+    daily_items = [
+        {
+            "date": day,
+            "questions": values["questions"],
+            "active_visitors": len(values["active_visitors"]),
+            "new_visitors": values["new_visitors"],
+        }
+        for day, values in daily.items()
+    ]
 
     return {
         "questions": {
@@ -324,6 +415,11 @@ def get_usage_stats() -> dict[str, object]:
             "today": int(visitors_today),
             "last_7_days": int(visitors_last_7_days),
             "total": int(visitors_total),
+        },
+        "daily": {
+            "timezone": "Africa/Lagos",
+            "period_days": 30,
+            "items": daily_items,
         },
         "unique_conversations": int(conversations_total),
         "average_response_time_seconds": round(float(average_response_time), 3),
