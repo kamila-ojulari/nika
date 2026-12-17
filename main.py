@@ -85,6 +85,21 @@ TIME_SENSITIVE_TERMS = (
     "latest",
     "current",
 )
+SMALL_TALK_PHRASES = frozenset(
+    {
+        "hi",
+        "hello",
+        "hey",
+        "thanks",
+        "thank you",
+        "good morning",
+        "good afternoon",
+        "good evening",
+        "good night",
+        "bye",
+        "goodbye",
+    }
+)
 
 SYSTEM_PROMPT = (
     "Today is {today}. You are Nika, an unofficial personal assistant for LASU students. "
@@ -239,6 +254,15 @@ def needs_current_announcement_search(question):
     """Return whether a question is likely to need current LASU news."""
     normalized_question = re.sub(r"\s+", " ", question.casefold())
     return any(term in normalized_question for term in TIME_SENSITIVE_TERMS)
+
+
+def is_small_talk(question):
+    """Match only exact, common greetings and thanks; leave questions untouched."""
+    normalized_question = question.strip().casefold()
+    if "?" in normalized_question:
+        return False
+    normalized_question = re.sub(r"[.!]+$", "", normalized_question).strip()
+    return normalized_question in SMALL_TALK_PHRASES
 
 
 def format_docs(documents):
@@ -726,6 +750,7 @@ def prepare_chat_request(
     deadline,
     timings=None,
     stored_history=None,
+    status_callback=None,
 ):
     check_request_deadline(deadline)
     if stored_history is None:
@@ -734,18 +759,26 @@ def prepare_chat_request(
     history = history_messages_from_rows(stored_history)
 
     check_request_deadline(deadline)
-    retrieval_started_at = time.perf_counter()
-    try:
-        documents = app.state.retriever.invoke(question)
-    finally:
-        record_chat_timing("retrieval", time.perf_counter() - retrieval_started_at, timings)
-    check_request_deadline(deadline)
-    retrieved_text = format_docs(documents)
+    if is_small_talk(question):
+        retrieved_text = "No LASU documents were needed for this small-talk message."
+        news_text = "No current LASU news search was needed for this small-talk message."
+    else:
+        if status_callback:
+            status_callback("retrieval")
+        retrieval_started_at = time.perf_counter()
+        try:
+            documents = app.state.retriever.invoke(question)
+        finally:
+            record_chat_timing("retrieval", time.perf_counter() - retrieval_started_at, timings)
+        check_request_deadline(deadline)
+        retrieved_text = format_docs(documents)
 
-    news_text = "No current LASU news search was run for this question."
-    if needs_current_announcement_search(question):
-        news_text = getattr(app.state, "cached_news_text", NEWS_CACHE_EMPTY_TEXT)
-        logger.info("Using the background LASU news cache for a time-sensitive question.")
+        news_text = "No current LASU news search was run for this question."
+        if needs_current_announcement_search(question):
+            if status_callback:
+                status_callback("news_search")
+            news_text = getattr(app.state, "cached_news_text", NEWS_CACHE_EMPTY_TEXT)
+            logger.info("Using the background LASU news cache for a time-sensitive question.")
 
     prompt_messages = app.state.chat_prompt.format_messages(
         today=today,
@@ -790,7 +823,7 @@ def ask(question, user_id, today, deadline, timings=None):
     stored_history = usable_history_rows(
         load_recent_history(user_id, limit=MAX_HISTORY_MESSAGES)
     )
-    cacheable = not stored_history
+    cacheable = not stored_history and not is_small_talk(question)
     if cacheable:
         cached_answer = get_cached_answer(question)
         if cached_answer is not None:
@@ -947,7 +980,8 @@ async def chat_stream(request: ChatRequest, background_tasks: BackgroundTasks):
                 timeout=max(0.0, deadline - time.monotonic()),
             )
         )
-        cacheable = not stored_history
+        cacheable = not stored_history and not is_small_talk(request.message)
+        status_events = []
         cached_answer = get_cached_answer(request.message) if cacheable else None
         if cached_answer is not None:
             history = []
@@ -966,6 +1000,7 @@ async def chat_stream(request: ChatRequest, background_tasks: BackgroundTasks):
                     deadline,
                     timings,
                     stored_history,
+                    lambda event: status_events.append(event),
                 ),
                 timeout=max(0.0, deadline - time.monotonic()),
             )
@@ -1030,6 +1065,8 @@ async def chat_stream(request: ChatRequest, background_tasks: BackgroundTasks):
     async def response_chunks():
         answer_parts = [first_text]
         try:
+            for status_event in status_events:
+                yield f"[[STATUS:{status_event}]]"
             yield first_text
             if selected_iterator is not None:
                 while True:

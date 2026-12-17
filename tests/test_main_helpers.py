@@ -8,6 +8,7 @@ from main import (
     clean_text,
     format_docs,
     format_web_results,
+    is_small_talk,
     needs_current_announcement_search,
 )
 
@@ -50,6 +51,20 @@ class MainHelperTests(unittest.TestCase):
         self.assertTrue(needs_current_announcement_search("Is the admission portal still open?"))
         self.assertTrue(needs_current_announcement_search("When is resumption?"))
         self.assertFalse(needs_current_announcement_search("How do I register my courses?"))
+
+    def test_small_talk_check_is_exact_and_does_not_skip_real_questions(self):
+        for message in ("hi", "Hello!", "thanks", "Good morning."):
+            with self.subTest(message=message):
+                self.assertTrue(is_small_talk(message))
+
+        for message in (
+            "hi, how do I register my courses?",
+            "Is registration open?",
+            "hi?",
+            "thanks, when is resumption?",
+        ):
+            with self.subTest(message=message):
+                self.assertFalse(is_small_talk(message))
 
     def test_format_web_results_handles_empty_results(self):
         self.assertEqual(

@@ -3,14 +3,19 @@ import ReactMarkdown from 'react-markdown'
 
 const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
 const CHAT_REQUEST_TIMEOUT_MS = 90_000
-const STATUS_STAGES = [
-  { afterMs: 0, text: 'Nika is typing' },
-  { afterMs: 6_000, text: 'Looking through LASU information' },
-  { afterMs: 10_000, text: 'Still working on your answer' },
+const DEFAULT_STATUS_TEXT = 'Nika is typing'
+const LOOKUP_STATUS_TEXT = 'Looking through LASU information'
+const STATUS_FALLBACKS = [
+  { afterMs: 12_000, text: 'Still working on your answer' },
   {
     afterMs: 25_000,
     text: 'Nika is taking longer than usual. This can happen when the server wakes up, so please wait a little',
   },
+]
+const STREAM_MARKERS = [
+  { value: '[[STATUS:retrieval]]', type: 'lookup' },
+  { value: '[[STATUS:news_search]]', type: 'lookup' },
+  { value: '[[ERROR]]', type: 'error' },
 ]
 const NETWORK_RETRY_DELAY_MS = 5_000
 const CHAT_STORAGE_KEY = 'nika_chat_history'
@@ -199,7 +204,7 @@ function App() {
   const feedbackSubmittingRef = useRef(new Set())
   const [isSending, setIsSending] = useState(false)
   const [hasReceivedFirstChunk, setHasReceivedFirstChunk] = useState(false)
-  const [statusStage, setStatusStage] = useState(0)
+  const [statusText, setStatusText] = useState(DEFAULT_STATUS_TEXT)
   const [isHistoryOpen, setIsHistoryOpen] = useState(false)
   const [isCompactLayout, setIsCompactLayout] = useState(
     () => window.matchMedia('(max-width: 899px)').matches,
@@ -254,8 +259,8 @@ function App() {
       () => requestController.abort(),
       CHAT_REQUEST_TIMEOUT_MS,
     )
-    const statusTimeoutIds = STATUS_STAGES.slice(1).map((stage, index) => (
-      setTimeout(() => setStatusStage(index + 1), stage.afterMs)
+    const statusTimeoutIds = STATUS_FALLBACKS.map((stage) => (
+      setTimeout(() => setStatusText(stage.text), stage.afterMs)
     ))
 
     messagesRef.current = pendingMessages
@@ -263,7 +268,7 @@ function App() {
     setMessageText('')
     setIsSending(true)
     setHasReceivedFirstChunk(false)
-    setStatusStage(0)
+    setStatusText(DEFAULT_STATUS_TEXT)
 
     try {
       let answer = ''
@@ -276,6 +281,7 @@ function App() {
             messagesRef.current = pendingMessages
             setMessages(pendingMessages)
             setHasReceivedFirstChunk(false)
+            setStatusText(DEFAULT_STATUS_TEXT)
           }
           const response = await fetch(`${API_URL}/chat/stream`, {
             method: 'POST',
@@ -314,6 +320,7 @@ function App() {
           const reader = response.body.getReader()
           const decoder = new TextDecoder()
           let rawAnswer = ''
+          let wireBuffer = ''
           let assistantId = null
           let streamEndedWithError = false
 
@@ -326,16 +333,55 @@ function App() {
             setHasReceivedFirstChunk(true)
           }
 
+          function consumeStreamText(text, final = false) {
+            wireBuffer += text
+            while (wireBuffer) {
+              const markerMatches = STREAM_MARKERS
+                .map((marker) => ({ ...marker, index: wireBuffer.indexOf(marker.value) }))
+                .filter((marker) => marker.index !== -1)
+                .sort((first, second) => first.index - second.index)
+              if (markerMatches.length) {
+                const marker = markerMatches[0]
+                rawAnswer += wireBuffer.slice(0, marker.index)
+                wireBuffer = wireBuffer.slice(marker.index + marker.value.length)
+                if (marker.type === 'lookup') {
+                  setStatusText(LOOKUP_STATUS_TEXT)
+                } else {
+                  streamEndedWithError = true
+                  wireBuffer = ''
+                  break
+                }
+                continue
+              }
+
+              if (final) {
+                rawAnswer += wireBuffer
+                wireBuffer = ''
+                break
+              }
+
+              const bufferedPrefixLength = STREAM_MARKERS.reduce((longest, marker) => {
+                for (let length = 1; length < marker.value.length && length <= wireBuffer.length; length += 1) {
+                  if (wireBuffer.endsWith(marker.value.slice(0, length))) {
+                    longest = Math.max(longest, length)
+                  }
+                }
+                return longest
+              }, 0)
+              rawAnswer += wireBuffer.slice(0, wireBuffer.length - bufferedPrefixLength)
+              wireBuffer = bufferedPrefixLength
+                ? wireBuffer.slice(-bufferedPrefixLength)
+                : ''
+              break
+            }
+
+            if (rawAnswer) updateStreamedAnswer(rawAnswer)
+          }
+
           while (true) {
             const { value, done } = await reader.read()
-            rawAnswer += decoder.decode(value || new Uint8Array(), { stream: !done })
-            const hasErrorMarker = rawAnswer.endsWith('[[ERROR]]')
-            const visibleAnswer = hasErrorMarker
-              ? rawAnswer.slice(0, -'[[ERROR]]'.length)
-              : rawAnswer
-            if (visibleAnswer) updateStreamedAnswer(visibleAnswer)
+            consumeStreamText(decoder.decode(value || new Uint8Array(), { stream: !done }), done)
             if (done) {
-              streamEndedWithError = hasErrorMarker
               break
             }
           }
@@ -410,7 +456,7 @@ function App() {
       statusTimeoutIds.forEach(clearTimeout)
       setIsSending(false)
       setHasReceivedFirstChunk(false)
-      setStatusStage(0)
+      setStatusText(DEFAULT_STATUS_TEXT)
     }
   }
 
@@ -843,10 +889,10 @@ function App() {
                 <div
                 className="message-row message-row--assistant typing-row"
                 role="status"
-                aria-label={STATUS_STAGES[statusStage].text}
+                aria-label={statusText}
                 >
-                  <span className="typing-status" key={statusStage}>
-                    {STATUS_STAGES[statusStage].text}
+                  <span className="typing-status" key={statusText}>
+                    {statusText}
                     </span>
                     <span className="typing-dots" aria-hidden="true">
                       <span className="typing-dot">.</span>
